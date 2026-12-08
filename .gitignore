@@ -31,3 +31,20 @@ build/
 
 ### VS Code ###
 .vscode/
+
+# Local environment, credentials and database exports
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+credentials*.json
+secrets/
+.pgpass
+pgpass.conf
+*.dump
+*.backup
+*.log

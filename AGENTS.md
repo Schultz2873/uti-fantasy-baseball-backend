@@ -4,12 +4,12 @@ This is the standalone Spring Boot API. The sibling checkout `../uti-fantasy-rec
 
 ## Current work
 
-- Phase 1 database foundation is implemented. Frontend integration requires review and approval.
+- Phase 2A was approved and the 2027 roster was initialized locally. Phase 2B uses the read-only API for the local Angular Team lineup. The frontend roadmap documents startup and the static production source.
 - The standalone app uses Java 21, Maven, Spring Boot 4.2.0, Spring Data JPA, Lombok and PostgreSQL 17. The base package is `com.uti.fantasybaseball`. The local API listens on port 8080 and exposes `GET /api/health`.
 - Local PostgreSQL defaults to database `uti_fantasy_baseball` and login `uti_app` on port 5432. Supply `DB_PASSWORD` through the environment. Use `DB_URL` and `DB_USER` to select a disposable database. Keep secrets out of source, artifacts, logs and browser config.
 - Start the API with `.\mvnw.cmd spring-boot:run` under Java 21. Use `GET /actuator/health/database` for the PostgreSQL check.
 - Follow [LOCAL-DATABASE.md](LOCAL-DATABASE.md) before applying Flyway or importing into the existing local database. Inspect the schema first and stop if its objects or Flyway history are unexpected.
-- The frontend checkout also contains a local `backend/` draft scaffold. Treat it as existing work and consult the roadmap before integrating anything from it.
+- Phase 3 prepares Railway deployment ahead of automated Fantrax synchronization. Follow [RAILWAY-DEPLOYMENT.md](RAILWAY-DEPLOYMENT.md) for production variables, private database access, the public read allowlist, imports and rollback. Keep Spring AI optional and store future provider keys only in authorized backend runtime variables.
 
 ## Implementation conventions
 
