@@ -1,18 +1,20 @@
 # UTI Fantasy Baseball backend
 
-This is the standalone Spring Boot API. The sibling checkout `../uti-fantasy-recap` is a separate Angular, TypeScript and Tailwind project deployed to GitHub Pages at utifantasybaseball.com. See [the implementation roadmap](BACKEND-ROADMAP.md) for the frontend inventory, proposed contracts and approval gates.
+This is the standalone Spring Boot API. The sibling checkout `../uti-fantasy-recap` is a separate Angular, TypeScript and Tailwind project deployed to GitHub Pages at utifantasybaseball.com. See [the implementation roadmap](ROADMAP.md) for the frontend inventory, proposed contracts and approval gates.
 
 ## Current work
 
-- The roadmap is a proposal awaiting approval. Begin implementation only after the user approves the relevant phase.
+- Phase 1 database foundation is implemented. Frontend integration requires review and approval.
 - The standalone app uses Java 21, Maven, Spring Boot 4.2.0, Spring Data JPA, Lombok and PostgreSQL 17. The base package is `com.uti.fantasybaseball`. The local API listens on port 8080 and exposes `GET /api/health`.
-- Local PostgreSQL uses database `uti_fantasy_baseball` and login `uti_app` on port 5432. Supply `DB_PASSWORD` through the environment. Keep secrets out of source, artifacts, logs and browser config.
+- Local PostgreSQL defaults to database `uti_fantasy_baseball` and login `uti_app` on port 5432. Supply `DB_PASSWORD` through the environment. Use `DB_URL` and `DB_USER` to select a disposable database. Keep secrets out of source, artifacts, logs and browser config.
+- Start the API with `.\mvnw.cmd spring-boot:run` under Java 21. Use `GET /actuator/health/database` for the PostgreSQL check.
+- Follow [LOCAL-DATABASE.md](LOCAL-DATABASE.md) before applying Flyway or importing into the existing local database. Inspect the schema first and stop if its objects or Flyway history are unexpected.
 - The frontend checkout also contains a local `backend/` draft scaffold. Treat it as existing work and consult the roadmap before integrating anything from it.
 
 ## Implementation conventions
 
 - Organize Java by feature. Use controllers for HTTP and validation, DTOs for API contracts, services for business rules and transactions, and repositories for persistence. Keep JPA entities internal.
-- After approval, let Flyway own schema changes and use Hibernate validation. Add a new migration for changes to a schema already in use.
+- Flyway owns schema changes and Hibernate validates mappings. Add a new versioned migration for changes to a schema already in use.
 - Preserve source IDs and source season context. An MLB person can have separate hitter and pitcher assets and different fantasy owners. A name is a display field and can be a matching hint. Require evidence before linking ambiguous identities.
 - Keep historical teams, names, results and roster observations. Treat an import timestamp as evidence of what was observed at that time.
 - Keep GitHub Pages, existing URLs, layouts, import outputs and workflows working throughout cutover. Adapt data services before changing page components or calculation logic.
@@ -20,5 +22,6 @@ This is the standalone Spring Boot API. The sibling checkout `../uti-fantasy-rec
 
 ## Verification
 
-- Use `.\mvnw.cmd test` in this checkout with the required test database configuration. Use disposable PostgreSQL for schema and import integration tests.
+- Build with `.\mvnw.cmd verify`. Set `PHASE1_TEST_DB_URL`, `PHASE1_TEST_DB_USER` and, when needed, `PHASE1_TEST_DB_PASSWORD` for the integration test. Use disposable PostgreSQL because the test creates a fresh schema.
+- Run the packaged JAR with `import-rosters <rosters.js> <manifest.json> --dry-run` before using `--apply`. The import requires a season crosswalk and independently verified per-team row counts. See the roadmap for the current UTI fixture and commands.
 - In the frontend checkout use `node --test`, `npm.cmd run typecheck:scripts` and, for frontend changes, `npm.cmd run build` on Windows. Check both repositories independently before committing.

@@ -1,0 +1,59 @@
+{
+  "league": "uti",
+  "leagueName": "UTI Fantasy Baseball",
+  "season": 2027,
+  "seasonStatus": "PLANNED",
+  "fantraxLeagueId": "oiz2eqh6mvnrbhzy",
+  "teams": {
+    "Me So Heorny": {
+      "franchise": "me-so-heorny",
+      "legacySlug": "me-so-heorny",
+      "expectedEntries": 40
+    },
+    "John's Super Team": {
+      "franchise": "johns-super-team",
+      "legacySlug": "johns-super-team",
+      "expectedEntries": 41
+    },
+    "BTA Boyz": {
+      "franchise": "bta-boyz",
+      "legacySlug": "bta-boyz",
+      "expectedEntries": 40
+    },
+    "Goodyear Gila Monsters": {
+      "franchise": "goodyear-gila-monsters",
+      "legacySlug": "goodyear-gila-monsters",
+      "expectedEntries": 38
+    },
+    "This Is Mizerable": {
+      "franchise": "this-is-mizerable",
+      "legacySlug": "this-is-mizerable",
+      "expectedEntries": 39
+    },
+    "Mactown MacDaddies": {
+      "franchise": "mactown-macdaddies",
+      "legacySlug": "mactown-macdaddies",
+      "expectedEntries": 39
+    },
+    "You Don't Know Bo": {
+      "franchise": "you-dont-know-bo",
+      "legacySlug": "you-dont-know-bo",
+      "expectedEntries": 41
+    },
+    "Dixon Cider": {
+      "franchise": "dixon-cider",
+      "legacySlug": "dixon-cider",
+      "expectedEntries": 42
+    },
+    "BB's Bold Team": {
+      "franchise": "bbs-bold-team",
+      "legacySlug": "bbs-bold-team",
+      "expectedEntries": 42
+    },
+    "Gunnarrhea": {
+      "franchise": "gunnarrhea",
+      "legacySlug": "gunnarrhea",
+      "expectedEntries": 35
+    }
+  }
+}

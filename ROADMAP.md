@@ -1,10 +1,10 @@
 # UTI Fantasy Baseball backend implementation roadmap
 
-**Status** — Proposed for approval. Application and database implementation are pending.
+**Status** — Phase 1 approved. Phase 2A package build and roster dry run passed. Local schema inspection and initialization require an authenticated PostgreSQL session. Frontend integration awaits review.
 
 ## Workspace audit
 
-The standalone API currently has a Spring Boot entry point, a context-loading test and `GET /api/health`. The health controller returns a constant response. Flyway is absent from its Maven configuration and Hibernate currently uses `ddl-auto=update`. The backend directory has no visible Git metadata in this workspace. The sibling frontend checkout was inspected at `854a8f18` with a modified README and an untracked `backend/` scaffold. That scaffold has its own database configuration, Docker Compose and a Flyway V1 that creates a minimal `draft_session` table. Confirm its role before draft integration and keep its migration history separate from the standalone API history.
+At the start of the audit, the standalone API had a Spring Boot entry point, a context-loading test and `GET /api/health`. The health controller returns a constant response. Git reports `uti-fantasy-baseball-backend` and `uti-fantasy-recap` as separate repository roots. The sibling frontend checkout was inspected at `854a8f18` with a modified README and an untracked `backend/` scaffold. That scaffold has its own database configuration, Docker Compose and a Flyway V1 that creates a minimal `draft_session` table. Confirm its role before draft integration and keep its migration history separate from the standalone API history.
 
 The Angular frontend is a static multipage build. `scripts/build/build-site.mjs` reads page-specific HTML documents, generates page bootstraps and assembles the site alongside the archive. `src/main.ts` loads legacy data scripts before or after Angular component startup according to each page's build configuration. `angular.json` copies the root `data/` tree and static assets. Consumers use browser globals, ES modules, CSV fallback or direct MLB Stats API requests. An Angular data adapter can replace a source without changing routes, DOM or styles.
 
@@ -19,7 +19,18 @@ The Angular frontend is a static multipage build. `scripts/build/build-site.mjs`
 | Robot Locker and achievements | `RobotLockerState` reads rosters, weekly stats and season results. `robot-rewards.ts` computes unlocks with eligibility and completed-week checks. `uti-robot-locker-v1` stores equipped looks keyed by team. Catalog, artwork and reward logic are client-side. Browser data is only available from the origin and device that saved it. |
 | Other pages | Home Run Pool uses `data/homerun-pool.js`, logos and MLB stats. Recaps use `data/recaps.js` and static archive HTML. Prize amounts and league contract content can remain published assets during the core migration. |
 
-The only application `localStorage` consumers found under `src/` are Draft Night and Robot Locker. Current trade analyzer state is in memory.
+The only application `localStorage` consumers found under `src/` are Draft Night and Robot Locker. Current trade analyzer state is in memory. The roster fixture contains both `Shohei Ohtani-P` (SP) and `Shohei Ohtani-H` (DH), each with MLB ID `660271`. The Yahoo 2023 CSV retains the canonical and original team and opponent names and includes `BSV`, `SVH` and tiebreak fields. The current Fantrax CSV represents saves with `NS` and has its own regular-season and round fields. The archive import must preserve these source-specific fields.
+
+## Where PostgreSQL provides value
+
+| Priority | Data | Benefit |
+| --- | --- | --- |
+| First | Leagues, seasons, teams, players, assets and roster observations | One season-aware source of ownership for lineups, trade analysis, category leaders and draft setup. Stable IDs support renames, split player roles and as-of roster queries. |
+| Next | Weekly matchups, standings inputs and historical results | One replayable record for standings, the record book, Intelligence and achievement calculations, with publisher-specific scoring evidence retained. |
+| Later | Rankings, values and actual player scores | Dated snapshots allow comparisons across seasons and show which source and methodology produced a value. |
+| After authentication | Draft sessions and Robot Locker outfits | Shared draft state across devices, concurrency control for commissioner actions, and persistent equipment preferences associated with an authorized owner. |
+
+Keep recap HTML, artwork, styles, and league contract content as static site assets while these data sources migrate.
 
 ## Import pipeline inventory
 
@@ -33,13 +44,55 @@ The only application `localStorage` consumers found under `src/` are Draft Night
 
 `scripts/fantrax/fantrax-config.js` deliberately has separate roster and stats league selections for offseason rollover. Fantrax issues new league identifiers across seasons. Require explicit season metadata in database import artifacts. Current standings, current draft and current rosters can refer to different seasons.
 
-## Proposed backend
+## Phase 1 implementation and local operation
+
+Use the [Phase 2A local initialization runbook](LOCAL-DATABASE.md) for the existing PostgreSQL database. It includes a schema preflight, exact PowerShell commands, and read-only pgAdmin verification queries.
+
+The API uses JPA for its read model and Spring JDBC for the import transaction and source-ID lookups. Flyway V1 creates `league`, `season`, `team` (franchise), `season_team`, `season_team_alias`, `player`, `player_asset`, `player_asset_identifier`, `roster_snapshot`, `roster_snapshot_team` and `roster_entry`. Snapshot team coverage records the source team name and distinguishes a confirmed empty roster from a team missing from an older observation. Entries use UUID primary keys with unique snapshot/asset and unique snapshot/team/display-order constraints. The published file contains a date only, so observations use `observed_on` and corrections with the same date are ordered by import time. Flyway V1 is additive and expects an empty target schema or an existing Flyway history. Review an unexpected nonempty schema before running a migration.
+
+From the backend checkout, use a Java 21 JDK and supply `DB_PASSWORD` in the shell. Optional `DB_URL` and `DB_USER` override the local defaults documented in [AGENTS.md](AGENTS.md).
+
+```powershell
+.\mvnw.cmd verify
+.\mvnw.cmd spring-boot:run
+Invoke-RestMethod http://localhost:8080/actuator/health/database
+```
+
+Run the last command in a separate terminal. The original `/api/health` route remains available. Actuator also exposes aggregate `/actuator/health`. Its database health group queries PostgreSQL and returns health status with details hidden.
+
+To run automated PostgreSQL integration coverage, set `PHASE1_TEST_DB_URL` and `PHASE1_TEST_DB_USER` to a disposable database and an account that can create schemas. Supply `PHASE1_TEST_DB_PASSWORD` if required. Run `.\mvnw.cmd verify`. The test creates a uniquely named schema, runs Flyway and Hibernate validation, then exercises relational constraints, atomic rollback, duplicate imports, season isolation, historical reads, player roles and JSON responses. Without the test database environment, the integration test is skipped and input validation tests still run. Retire the disposable database after testing.
+
+### Local roster import
+
+```powershell
+$rosters = '..\uti-fantasy-recap\data\rosters.js'
+$manifest = 'imports\uti-2027-roster-manifest.json'
+$apiJar = 'target\fantasybaseball-0.0.1-SNAPSHOT.jar'
+java -jar $apiJar import-rosters $rosters $manifest --dry-run
+java -jar $apiJar import-rosters $rosters $manifest --apply
+```
+
+The supplied manifest is for the 2026-11-13 observation of the 2027 Fantrax roster league. Its season mapping comes from the frontend Fantrax configuration. For a different export, verify the season, expected team membership and per-team entry counts against a complete upstream source before adapting the manifest. Keep franchise slugs stable across renames. Add verified Fantrax team IDs as `fantraxTeamId` on team mappings and verified Fantrax asset IDs in `fantraxPlayerIds`, keyed by exact `Team Name/Player Name` from the artifact. A suffix such as `-P` or `-H` is part of that key.
+
+Dry run parses the generated JavaScript assignment as JSON, checks completeness and duplicate identities in the artifact, and reports unresolved names and missing Fantrax ID counts without starting Spring or connecting to PostgreSQL. Apply also checks database identity conflicts, checks that every known season team is covered, and rolls back the full snapshot on failure. Identical retries report `UNCHANGED`. The supplied static file has MLB IDs and can import with empty Fantrax team and player IDs. A row with neither identity is reported and must be resolved before apply. Existing Fantrax-only players can receive verified MLB IDs on a later import. A provisional identity that conflicts with an already linked MLB player requires manual reconciliation.
+
+### Implemented read API
+
+| Route | Parameters and behavior |
+| --- | --- |
+| `GET /api/v1/leagues` | Lists leagues by slug. |
+| `GET /api/v1/seasons` | Optional `league` slug and `season` year. |
+| `GET /api/v1/teams` | Required `season` year and optional `league` slug. Returns season-team and franchise UUIDs. |
+| `GET /api/v1/players` | Optional `query`, zero-based `page` and `size` from 1 to 200. Returns each player's known role-specific assets. |
+| `GET /api/v1/teams/{teamId}/roster` | Use the season-team UUID from the teams route. Optional `season` validates the selected team and `asOf` selects the latest observation on or before a calendar date. Returns a 404 for an unknown team or unavailable observation. |
+
+## Architecture for subsequent stages
 
 A single deployable Spring Boot service under `com.uti.fantasybaseball` with packages `league`, `season`, `team`, `player`, `roster` and `importing`. Place player assets with player identity. Each feature owns its DTOs, controller, service, repository and entities as applicable. Map DTOs inside a read transaction and use targeted queries or projections for roster reads. Use constructor injection, Bean Validation and consistent problem responses. Keep the existing health route.
 
 Serve versioned JSON under `/api/v1`. Scope league resources by league slug and year. Use internal UUIDs for stable cross-references, preserve legacy slugs/names in adapters and expose source IDs where clients require them. GitHub Pages remains the frontend host. A separately hosted HTTPS API and restricted CORS origins for the production site and local development are required before frontend cutover. API base URLs may be public config. Start with published read data and an operator-run importer. Add league-scoped membership and authenticated commissioner permissions before shared writes. Audit the actor and changes on future commands.
 
-## Proposed initial relational schema
+## Relational model and planned extensions
 
 All entity IDs are UUID primary keys unless a composite key is shown. Provider identifiers are text to preserve their exact representation. Use `date` for calendar dates and `timestamptz` for import and observation times. Keep history with restrictive foreign keys and use explicit archival operations.
 
@@ -53,12 +106,13 @@ All entity IDs are UUID primary keys unless a composite key is shown. Provider i
 | `player` | `id, display_name, birth_date, mlb_id`. Nullable MLB ID, unique when present. Verified MLB identity can connect multiple provider assets. |
 | `player_asset` | `id, player_id, role`. Role constrained to hitter or pitcher, unique person/role for the initial league. Preserve two assets for Ohtani even if both have the same MLB ID. |
 | `player_asset_identifier` | `asset_id, source_system, external_id`. Unique source/external ID for confirmed asset-granular feeds. Store Fantrax asset IDs and existing frontend IDs here. Person-granular or unverified IDs stay in source observations until resolved. |
-| `roster_snapshot` | `id, season_id, source_system, observed_at, imported_at, content_hash, source_reference`. Unique season/source/observation time/content hash. Each row describes a validated complete observation. |
-| `roster_entry` | `snapshot_id, season_id, season_team_id, asset_id, slot, status, source_name, mlb_team, position, display_order`. Primary key snapshot/asset. Composite foreign keys enforce matching snapshot and team seasons. Index snapshot/team/display order. One fantasy owner per asset per observation, while hitter and pitcher assets may be on different teams. |
+| `roster_snapshot` | `id, season_id, source_system, observed_on, imported_at, content_hash, source_reference`. Unique season/source/observation date/content hash. Each row describes a validated complete observation. |
+| `roster_snapshot_team` | `snapshot_id, season_id, season_team_id, source_team_name`. Primary key snapshot/team and composite foreign keys enforce matching snapshot and team seasons. |
+| `roster_entry` | `id, snapshot_id, season_team_id, asset_id, slot, status, source_name, mlb_team, position, display_order`. Foreign keys require snapshot coverage and a known asset. Unique snapshot/asset and snapshot/team/display order. One fantasy owner per asset per observation, while hitter and pitcher assets may be on different teams. |
 
 Select the latest accepted snapshot by observed time. Index season/observation time for current and as-of queries and define stable ordering for corrections. A backup dated only to a day should retain its original date precision in source metadata. Report missing roster history explicitly. Preserve unmatched roster names in staging and report them for review. Allow a provisional asset when a stable upstream identifier and role are available even if MLB identity is missing. Track source payloads and reconciliation reports independently of the published read model. Keep display order and status distinctions such as ACTIVE, RESERVE, INJURED_RESERVE and MINORS. Treat eligible positions, roster slot and asset role as different concepts.
 
-## Initial API contract
+## Candidate API expansions
 
 | Request | Response |
 | --- | --- |
@@ -66,20 +120,20 @@ Select the latest accepted snapshot by observed time. Index season/observation t
 | `GET /api/v1/leagues/{slug}/seasons` | Available years, source context and season status. |
 | `GET /api/v1/leagues/{slug}/seasons/{year}/teams` | Season team DTOs with franchise ID, season team ID, display name and legacy slug. |
 | `GET /api/v1/players?query=...&page=...` | Stable paginated player lookup with asset roles and verified IDs. Bound page size and define ordering. |
-| `GET /api/v1/leagues/{slug}/seasons/{year}/rosters?asOf=...` | One roster observation for all teams with source and observation time, optionally at or before an instant. |
+| `GET /api/v1/leagues/{slug}/seasons/{year}/rosters?asOf=...` | One roster observation for all teams with source and observation date, optionally on or before a requested date. |
 | `GET /api/v1/leagues/{slug}/seasons/{year}/teams/{teamSlug}/roster?asOf=...` | Same observation and entry projection scoped to one team, suitable for the lineup. |
 
 Each roster entry includes player ID, asset ID, asset role, source IDs when known and the fields needed to reconstruct the tuple in an Angular adapter. Use `400` for invalid input and `404` for an unknown resource or missing observation, distinguishable by problem type. A known team with a confirmed empty roster returns an empty list. Use ETags for published snapshots once deployed.
 
 ## Delivery stages and acceptance checks
 
-1. **Schema and local read API.** Verify the target PostgreSQL schema and privileges. For an empty domain schema, apply standalone Flyway migrations from `src/main/resources/db/migration` using Boot-managed Flyway and PostgreSQL support. If objects already exist, inspect and agree on an explicit reconciliation before applying migrations. Set Hibernate to `validate`. Add feature DTOs, queries, transactions and controllers. Verify migrations on a clean disposable PostgreSQL database and on a repeat startup. Exercise unknown resources, season scoping and database constraints with integration tests.
-2. **Identity and roster import.** Pin the source revision and build a league, season, team and alias crosswalk from historical and current sources. Prefer raw stable Fantrax IDs captured in a separate, versioned export or an operator-run capture using the existing fetch contract. Preserve legacy JS artifacts. Use normalized names, birth dates, MLB IDs and explicit roles as matching evidence, and report ambiguities. Import only evidenced roster observations. Keep source checksums and dry-run counts by season, team and status, include unresolved identities, and compare both Ohtani assets. Commit an accepted snapshot and all its entries transactionally. Serialize publication per season/source, make identical retries idempotent, and retain corrections as new observations with deterministic precedence. Reject partial or malformed snapshots and keep last accepted data available.
+1. **Schema and local read API delivered in Phase 1.** Flyway V1 and Hibernate validation run at startup. PostgreSQL integration coverage exercises unknown resources, season scoping and database constraints.
+2. **Local roster import delivered in Phase 1.** The import has explicit crosswalks, role-aware IDs, validated coverage, transactional publication, source checksums and duplicate protection. The initial artifact is the published 2027 roster snapshot. Enrich it with verified Fantrax IDs and add historical observations as independently verified source files become available.
 3. **Roster read pilot.** Deploy a separately hosted API when approved. Introduce a frontend adapter with a reversible build/runtime switch and begin with the team lineup. Compare counts, order, names, imagery, slots and statuses against the published snapshot. Use existing static data as fallback for network failure or unavailable data, preserving its source date. Roll back by turning off API reads. Move Trade Analyzer, Category Leaders, Draft Night inputs, Robot Locker roster inputs and other ownership consumers only after each shows parity, including free agents and two-way assets. Leave published imports and Pages deploys operational throughout.
 4. **Standings and archives.** Import current Fantrax weekly and playoff rows, Yahoo 2023–2025 data, season summaries, and all-star selections according to source coverage. Preserve raw records, scoring rules, edition-specific team names and corrections. Compare record book, playoff views, category standings, title odds and achievement inputs year by year with current frontend calculations before switching services. Keep static recap HTML and public URLs.
 5. **Rankings and performance.** Store versioned provider snapshots and calculated values by asset, season or as-of date and methodology. Reuse existing import outputs and scoring logic until parity is demonstrated. Check ranking ties, provisional ratings, performance versus dynasty, order and source attribution. Move the static snapshot consumers independently.
 6. **Authenticated browser state.** Add users and league/team membership with commissioner and member permissions. Draft migration must preserve backup validation, order, events, totals, active/minor/auction constraints and server clock deadlines. Check the sibling draft scaffold and any real records before planning a transfer. Use transactional commands and version checks for concurrent drafts, then migrate browser backups through an explicit authenticated restore flow. For Robot Locker, agree on team-shared versus personal outfits before introducing a write API. Revalidate equipment and achievement eligibility against backend history and let signed-in owners review and import existing local saved looks. Keep the source browser copy until successful verification. Exercise concurrent updates, unauthorized writes, cross-team isolation and retries.
 
-## Approval requested
+## Next review
 
-Approve or revise the feature packages, schema and read contract, especially the franchise crosswalk, role-specific asset model and snapshot-based roster history. Confirm the standalone API as the destination and reserve decisions about the sibling draft scaffold, production hosting, and future shared state ownership for their respective phases. The first implementation scope is Flyway, the core read API and a repeatable local roster import. Angular cutover follows that scope as a separate review.
+Review the Phase 1 contracts and import behavior before starting Angular integration. The candidate league-scoped routes and all-team roster endpoint remain available for discussion. Reserve decisions about the sibling draft scaffold, hosting, and ownership of shared state for their respective phases.
