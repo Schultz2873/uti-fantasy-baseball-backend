@@ -1,0 +1,69 @@
+{
+    "league":  "uti",
+    "leagueName":  "UTI Fantasy Baseball",
+    "season":  2027,
+    "seasonStatus":  "PLANNED",
+    "fantraxLeagueId":  "oiz2eqh6mvnrbhzy",
+    "teams":  {
+                  "Me So Heorny":  {
+                                       "franchise":  "me-so-heorny",
+                                       "legacySlug":  "me-so-heorny",
+                                       "expectedEntries":  40,
+                                       "fantraxTeamId":  "uo273o2rmvnrbi43"
+                                   },
+                  "John\u0027s Super Team":  {
+                                                 "franchise":  "johns-super-team",
+                                                 "legacySlug":  "johns-super-team",
+                                                 "expectedEntries":  41,
+                                                 "fantraxTeamId":  "wu0380pzmvnrbi46"
+                                             },
+                  "BTA Boyz":  {
+                                   "franchise":  "bta-boyz",
+                                   "legacySlug":  "bta-boyz",
+                                   "expectedEntries":  40,
+                                   "fantraxTeamId":  "49tlm40amvnrbi41"
+                               },
+                  "Goodyear Gila Monsters":  {
+                                                 "franchise":  "goodyear-gila-monsters",
+                                                 "legacySlug":  "goodyear-gila-monsters",
+                                                 "expectedEntries":  38,
+                                                 "fantraxTeamId":  "68itrx0zmvnrbi46"
+                                             },
+                  "This Is Mizerable":  {
+                                            "franchise":  "this-is-mizerable",
+                                            "legacySlug":  "this-is-mizerable",
+                                            "expectedEntries":  39,
+                                            "fantraxTeamId":  "kynx4t2pmvnrbi45"
+                                        },
+                  "Mactown MacDaddies":  {
+                                             "franchise":  "mactown-macdaddies",
+                                             "legacySlug":  "mactown-macdaddies",
+                                             "expectedEntries":  39,
+                                             "fantraxTeamId":  "4m5zdkk0mvnrbi44"
+                                         },
+                  "You Don\u0027t Know Bo":  {
+                                                 "franchise":  "you-dont-know-bo",
+                                                 "legacySlug":  "you-dont-know-bo",
+                                                 "expectedEntries":  41,
+                                                 "fantraxTeamId":  "r948pjs1mvnrbi47"
+                                             },
+                  "Dixon Cider":  {
+                                      "franchise":  "dixon-cider",
+                                      "legacySlug":  "dixon-cider",
+                                      "expectedEntries":  42,
+                                      "fantraxTeamId":  "t3lv5rismvnrbi42"
+                                  },
+                  "BB\u0027s Bold Team":  {
+                                              "franchise":  "bbs-bold-team",
+                                              "legacySlug":  "bbs-bold-team",
+                                              "expectedEntries":  42,
+                                              "fantraxTeamId":  "1eazthgamvnrbi43"
+                                          },
+                  "Gunnarrhea":  {
+                                     "franchise":  "gunnarrhea",
+                                     "legacySlug":  "gunnarrhea",
+                                     "expectedEntries":  35,
+                                     "fantraxTeamId":  "mi0ih1qgmvnrbi40"
+                                 }
+              }
+}

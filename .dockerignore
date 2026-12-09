@@ -19,3 +19,8 @@
 **/secrets/
 **/*.dump
 **/*.backup
+!Dockerfile.sync
+!imports/
+!imports/uti-2027-sync-manifest.json
+!scripts/
+!scripts/run-fantrax-sync.sh

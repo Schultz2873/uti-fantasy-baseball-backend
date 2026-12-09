@@ -140,3 +140,7 @@ Each roster entry includes player ID, asset ID, asset role, source IDs when know
 The frontend roadmap in the sibling checkout documents both startup commands, the local same-origin proxy, and the source switch. The Team lineup reads league, season, team and roster data through the existing versioned endpoints. An all-team roster endpoint and the hosted frontend cutover remain candidates for later review. Reserve decisions about ownership of shared state for the authenticated state phase.
 
 Keep Spring AI optional on the long-term roadmap. Use an opt-in profile and server-side Railway Variables for provider credentials. Future AI tools should call the existing league, roster, player, and statistical read services so they share the same business rules.
+
+## Phase 4 · Automated roster synchronization
+
+The production Team lineup uses Railway. The scheduled Fantrax roster worker and its rollout are documented in [FANTRAX-SYNC.md](FANTRAX-SYNC.md). Keep the legacy standings and static roster exports independent. Validate the import in dry-run mode before enabling writes.

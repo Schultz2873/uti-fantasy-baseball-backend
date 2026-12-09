@@ -8,6 +8,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.time.Instant;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
@@ -108,6 +112,40 @@ class DatabaseFoundationTest {
         assertThat(get(a + "?season=2028", 404)).contains("Season team not found");
         get("/api/v1/teams", 400);
         get("/api/v1/players?size=0", 400);
+
+        // Concurrent application must publish exactly one snapshot for the same source observation.
+        var input = RosterImportInputTest.read(directory, 2027, "2026-11-17", 1, 660271L, "pitcher-1");
+        var versioned = timed(input);
+        var gate = new CyclicBarrier(2);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var submit = (java.util.concurrent.Callable<RosterImportService.Summary>) () -> {
+                gate.await(10, TimeUnit.SECONDS);
+                return importer.apply(versioned);
+            };
+            var left = workers.submit(submit);
+            var right = workers.submit(submit);
+            var firstResult = left.get(20, TimeUnit.SECONDS);
+            var secondResult = right.get(20, TimeUnit.SECONDS);
+            assertThat(java.util.List.of(firstResult.status(), secondResult.status()))
+                .containsExactlyInAnyOrder("IMPORTED", "UNCHANGED");
+            assertThat(firstResult.snapshotId()).isEqualTo(secondResult.snapshotId());
+        }
+        assertThat(count("roster_snapshot")).isEqualTo(4);
+        assertThat(get(a, 200)).contains("2026-11-17");
+
+        // A timestamped observation in the next season keeps franchises and player assets.
+        importer.apply(timed(RosterImportInputTest.read(directory, 2028, "2027-11-14", 1, 660271L, "pitcher-1")));
+        assertThat(count("team")).isEqualTo(2);
+        assertThat(count("season_team")).isEqualTo(4);
+        assertThat(count("player_asset")).isEqualTo(2);
+        assertThat(count("roster_snapshot")).isEqualTo(5);
+        assertThat(get(a, 200)).contains("2026-11-17");
+    }
+
+    private RosterImportInput timed(RosterImportInput input) {
+        return new RosterImportInput(input.manifest(), input.observedOn(),
+            Instant.parse(input.observedOn() + "T12:00:00Z"), input.sourceReference(),
+            input.contentHash(), input.teams(), input.unresolved());
     }
 
     private int count(String from) {

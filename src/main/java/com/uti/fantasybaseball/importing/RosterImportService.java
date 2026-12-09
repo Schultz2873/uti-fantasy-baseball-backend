@@ -1,9 +1,14 @@
 package com.uti.fantasybaseball.importing;
 
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,10 +48,29 @@ class RosterImportService {
         if (existing.isPresent()) {
             return Summary.of("UNCHANGED", input, existing.get());
         }
+        var latest = jdbc.sql("""
+            SELECT id, observed_on, observed_at FROM roster_snapshot
+            WHERE season_id = ? AND source_system = 'FANTRAX'
+            ORDER BY observed_on DESC, imported_at DESC, id DESC LIMIT 1
+            """).param(season).query((rs, row) -> new Observation(rs.getObject("id", UUID.class),
+                rs.getObject("observed_on", LocalDate.class), rs.getObject("observed_at", OffsetDateTime.class))).optional();
+        if (latest.isPresent()) {
+            var prior = latest.get();
+            if (input.observedOn().isBefore(prior.date()) || input.observedOn().equals(prior.date())
+                && prior.time() != null && (input.observedAt() == null ||
+                    !input.observedAt().isAfter(prior.time().toInstant()))) {
+                throw new IllegalArgumentException("Roster observation is older than or conflicts with the latest snapshot");
+            }
+        }
+        if (input.observedAt() != null && latest.isPresent()) checkCoverage(latest.get().id(), input);
+        var unresolved = input.observedAt() == null ? List.<String>of() : unresolvedAssets(input);
+        if (!unresolved.isEmpty()) throw new UnresolvedRosterAssets(unresolved);
         UUID snapshot = id("""
-            INSERT INTO roster_snapshot (season_id, source_system, observed_on, content_hash, source_reference)
-            VALUES (?, 'FANTRAX', ?, ?, ?) RETURNING id
-            """, season, input.observedOn(), input.contentHash(), input.sourceReference());
+            INSERT INTO roster_snapshot (season_id, source_system, observed_on, observed_at, content_hash, source_reference, imported_at)
+            VALUES (?, 'FANTRAX', ?, ?, ?, ?, clock_timestamp()) RETURNING id
+            """, season, input.observedOn(),
+            input.observedAt() == null ? null : input.observedAt().atOffset(ZoneOffset.UTC),
+            input.contentHash(), input.sourceReference());
 
         var importedAssets = new HashSet<UUID>();
         for (var team : input.teams()) {
@@ -57,7 +81,7 @@ class RosterImportService {
                 """).params(snapshot, season, seasonTeam, team.name()).update();
             int displayOrder = 0;
             for (var entry : team.entries()) {
-                UUID asset = asset(entry);
+                UUID asset = asset(entry, input.observedAt() != null);
                 if (!importedAssets.add(asset)) {
                     throw new IllegalArgumentException("Duplicate resolved asset: " + entry.name());
                 }
@@ -81,6 +105,7 @@ class RosterImportService {
         if (omittedTeam) {
             throw new IllegalArgumentException("Incomplete snapshot: an existing season team is missing");
         }
+        if (latest.isPresent()) RosterChanges.record(jdbc, latest.get().id(), snapshot);
         return Summary.of("IMPORTED", input, snapshot);
     }
 
@@ -107,7 +132,7 @@ class RosterImportService {
         return seasonTeam;
     }
 
-    private UUID asset(RosterImportInput.Entry entry) {
+    private UUID asset(RosterImportInput.Entry entry, boolean sync) {
         if (entry.fantraxId() != null) {
             var existing = jdbc.sql("""
                 SELECT a.id, a.role, a.player_id, p.mlb_id
@@ -143,6 +168,11 @@ class RosterImportService {
             INSERT INTO player_asset (player_id, role) VALUES (?, ?)
             ON CONFLICT (player_id, role) DO UPDATE SET role = EXCLUDED.role RETURNING id
             """, player, entry.role());
+        if (sync && jdbc.sql("""
+            SELECT EXISTS (SELECT 1 FROM player_asset_identifier WHERE asset_id = ? AND source_system = 'FANTRAX')
+            """).param(asset).query(Boolean.class).single()) {
+            throw new UnresolvedRosterAssets(List.of(entry.name() + ": asset already has a different Fantrax identifier"));
+        }
         if (entry.fantraxId() != null) {
             jdbc.sql("""
                 INSERT INTO player_asset_identifier (asset_id, source_system, external_id) VALUES (?, 'FANTRAX', ?)
@@ -150,6 +180,47 @@ class RosterImportService {
         }
         return asset;
     }
+
+    private void checkCoverage(UUID previous, RosterImportInput input) {
+        var counts = new HashMap<String, Integer>();
+        jdbc.sql("""
+            SELECT t.legacy_slug, count(e.asset_id) AS entries
+            FROM roster_snapshot_team coverage JOIN season_team t ON t.id = coverage.season_team_id
+            LEFT JOIN roster_entry e ON e.snapshot_id = coverage.snapshot_id AND e.season_team_id = t.id
+            WHERE coverage.snapshot_id = ? GROUP BY t.legacy_slug
+            """).param(previous).query((RowCallbackHandler) rs -> {
+                counts.put(rs.getString("legacy_slug"), rs.getInt("entries"));
+            });
+        int totalReduction = 0;
+        for (var team : input.teams()) {
+            int reduction = counts.getOrDefault(team.mapping().legacySlug(), 0) - team.entries().size();
+            if (reduction > 5) throw new IllegalArgumentException("Roster count dropped too far for " + team.name());
+            totalReduction += reduction;
+        }
+        if (totalReduction > 12) throw new IllegalArgumentException("League roster count dropped too far");
+    }
+
+    private List<String> unresolvedAssets(RosterImportInput input) {
+        return input.teams().stream().flatMap(team -> team.entries().stream())
+            .filter(entry -> entry.mlbId() == null)
+            .filter(entry -> !jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM player_asset_identifier
+                WHERE source_system = 'FANTRAX' AND external_id = ?)
+                """).param(entry.fantraxId()).query(Boolean.class).single())
+            .map(entry -> entry.name() + " [" + entry.fantraxId() + "]: needs reviewed MLB crosswalk")
+            .toList();
+    }
+
+    static final class UnresolvedRosterAssets extends IllegalArgumentException {
+        final List<String> identities;
+
+        UnresolvedRosterAssets(List<String> identities) {
+            super("Roster asset identities require review");
+            this.identities = List.copyOf(identities);
+        }
+    }
+
+    private record Observation(UUID id, LocalDate date, OffsetDateTime time) {}
 
     private UUID id(String sql, Object... params) {
         return jdbc.sql(sql).params(params).query(UUID.class).optional()

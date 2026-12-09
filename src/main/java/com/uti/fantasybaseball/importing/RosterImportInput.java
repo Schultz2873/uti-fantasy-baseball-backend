@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -17,7 +18,7 @@ import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-record RosterImportInput(Manifest manifest, LocalDate observedOn, String sourceReference,
+record RosterImportInput(Manifest manifest, LocalDate observedOn, Instant observedAt, String sourceReference,
                          String contentHash, List<Team> teams, List<String> unresolved) {
     private static final Pattern ASSIGNMENT = Pattern.compile(
         "\\A(?:\\s*//[^\\r\\n]*(?:\\r?\\n|\\z))*\\s*window\\.UTI_ROSTERS\\s*=\\s*(\\{.*})\\s*;\\s*\\z",
@@ -39,9 +40,19 @@ record RosterImportInput(Manifest manifest, LocalDate observedOn, String sourceR
             && present(manifest.seasonStatus()) && Set.of("PLANNED", "ACTIVE", "COMPLETED").contains(manifest.seasonStatus())
             && manifest.teams() != null && !manifest.teams().isEmpty(), "Invalid league, season or team manifest");
 
-        var assignment = ASSIGNMENT.matcher(Files.readString(rosterFile).replaceFirst("^\\uFEFF", ""));
-        require(assignment.matches(), "Expected a generated window.UTI_ROSTERS assignment containing JSON");
-        var root = json.readTree(assignment.group(1));
+        String source = Files.readString(rosterFile).replaceFirst("^\\uFEFF", "");
+        Instant observedAt = null;
+        JsonNode root;
+        if (source.stripLeading().startsWith("{")) {
+            var export = FantraxRosterExport.read(json.readTree(source), manifest, json);
+            root = export.roster();
+            manifest = export.manifest();
+            observedAt = export.observedAt();
+        } else {
+            var assignment = ASSIGNMENT.matcher(source);
+            require(assignment.matches(), "Expected a generated window.UTI_ROSTERS assignment containing JSON");
+            root = json.readTree(assignment.group(1));
+        }
         require(root.path("updated").isTextual(), "Roster observation date is required");
         var observedOn = LocalDate.parse(root.get("updated").asText());
         var sourceTeams = root.path("teams");
@@ -85,10 +96,10 @@ record RosterImportInput(Manifest manifest, LocalDate observedOn, String sourceR
         require(seenFantrax.size() == playerIds.size(), "Player ID mappings must refer to a unique roster row");
 
         // Include mappings and explicit IDs so corrections can produce a new observation.
-        byte[] canonical = json.writeValueAsBytes(List.of(teams));
+        byte[] canonical = json.writeValueAsBytes(observedAt == null ? List.of(teams) : List.of(teams, observedAt.toString()));
         try {
             String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical));
-            return new RosterImportInput(manifest, observedOn, rosterFile.getFileName().toString(), hash,
+            return new RosterImportInput(manifest, observedOn, observedAt, rosterFile.getFileName().toString(), hash,
                 List.copyOf(teams), List.copyOf(unresolved));
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is unavailable", exception);

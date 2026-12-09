@@ -25,3 +25,5 @@ This is the standalone Spring Boot API. The sibling checkout `../uti-fantasy-rec
 - Build with `.\mvnw.cmd verify`. Set `PHASE1_TEST_DB_URL`, `PHASE1_TEST_DB_USER` and, when needed, `PHASE1_TEST_DB_PASSWORD` for the integration test. Use disposable PostgreSQL because the test creates a fresh schema.
 - Run the packaged JAR with `import-rosters <rosters.js> <manifest.json> --dry-run` before using `--apply`. The import requires a season crosswalk and independently verified per-team row counts. See the roadmap for the current UTI fixture and commands.
 - In the frontend checkout use `node --test`, `npm.cmd run typecheck:scripts` and, for frontend changes, `npm.cmd run build` on Windows. Check both repositories independently before committing.
+
+Phase 4 uses a separate private Railway cron worker. Follow [FANTRAX-SYNC.md](FANTRAX-SYNC.md) for pinned exporter releases, dry runs, private monitoring and recovery. Keep the legacy Pages exports and versioned database imports compatible.

@@ -1,0 +1,27 @@
+FROM eclipse-temurin:21-jdk-jammy AS build
+WORKDIR /build
+COPY .mvn/wrapper/maven-wrapper.properties .mvn/wrapper/
+COPY --chmod=0755 mvnw ./
+COPY pom.xml ./
+COPY src/ src/
+RUN ./mvnw -B -ntp clean verify
+
+FROM node:24-bookworm-slim AS exporter
+ARG FANTRAX_EXPORTER_REF
+RUN node -e 'if (!/^[a-f0-9]{40}$/.test(process.env.FANTRAX_EXPORTER_REF ?? "")) process.exit(1)'
+WORKDIR /exporter
+ADD https://raw.githubusercontent.com/Schultz2873/uti-fantasy-recap/${FANTRAX_EXPORTER_REF}/scripts/fantrax/update-rosters.js ./
+ADD https://raw.githubusercontent.com/Schultz2873/uti-fantasy-recap/${FANTRAX_EXPORTER_REF}/scripts/fantrax/fantrax-api.cts ./
+ADD https://raw.githubusercontent.com/Schultz2873/uti-fantasy-recap/${FANTRAX_EXPORTER_REF}/scripts/fantrax/fantrax-config.js ./
+
+FROM eclipse-temurin:21-jre-noble
+ENV SPRING_PROFILES_ACTIVE=production
+WORKDIR /app
+COPY --from=build /build/target/fantasybaseball-*.jar /app/app.jar
+COPY --from=exporter /usr/local/bin/node /usr/local/bin/node
+RUN node --version
+COPY --from=exporter /exporter/ /app/exporter/
+COPY imports/uti-2027-sync-manifest.json /app/manifest.json
+COPY --chmod=0755 scripts/run-fantrax-sync.sh /app/run-fantrax-sync.sh
+USER 10001:10001
+ENTRYPOINT ["/bin/sh", "/app/run-fantrax-sync.sh"]
