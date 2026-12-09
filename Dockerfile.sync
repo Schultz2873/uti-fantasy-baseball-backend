@@ -17,11 +17,27 @@ ADD https://raw.githubusercontent.com/Schultz2873/uti-fantasy-recap/${FANTRAX_EX
 FROM eclipse-temurin:21-jre-noble
 ENV SPRING_PROFILES_ACTIVE=production
 WORKDIR /app
-COPY --from=build /build/target/fantasybaseball-*.jar /app/app.jar
+COPY --chmod=0644 --from=build /build/target/fantasybaseball-*.jar /app/app.jar
 COPY --from=exporter /usr/local/bin/node /usr/local/bin/node
-RUN node --version
-COPY --from=exporter /exporter/ /app/exporter/
-COPY imports/uti-2027-sync-manifest.json /app/manifest.json
+# Remote ADD downloads may be root-only. Copy the files with explicit read permissions.
+COPY --chmod=0644 --from=exporter /exporter/* /app/exporter/
+COPY --chmod=0644 imports/uti-2027-sync-manifest.json /app/manifest.json
 COPY --chmod=0755 scripts/run-fantrax-sync.sh /app/run-fantrax-sync.sh
+RUN chmod 0755 /app /app/exporter
 USER 10001:10001
+RUN set -eu; \
+    test "$(id -u):$(id -g)" = "10001:10001"; \
+    test -x /app; \
+    test -x /app/exporter; \
+    for file in /app/exporter/update-rosters.js /app/exporter/fantrax-api.cts \
+                /app/exporter/fantrax-config.js /app/manifest.json /app/app.jar; do \
+        test -f "$file" && test -r "$file" || { echo "Worker cannot read $file" >&2; exit 1; }; \
+    done; \
+    test -x /app/run-fantrax-sync.sh; \
+    /bin/sh -n /app/run-fantrax-sync.sh; \
+    node --version; \
+    dir="$(mktemp -d)"; \
+    trap 'rm -f "$dir/rosters.json"; rmdir "$dir"' EXIT; \
+    printf '%s\n' '{}' > "$dir/rosters.json"; \
+    test -s "$dir/rosters.json"
 ENTRYPOINT ["/bin/sh", "/app/run-fantrax-sync.sh"]
