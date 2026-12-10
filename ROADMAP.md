@@ -144,3 +144,12 @@ Keep Spring AI optional on the long-term roadmap. Use an opt-in profile and serv
 ## Phase 4 · Automated roster synchronization
 
 The production Team lineup uses Railway. The scheduled Fantrax roster worker and its rollout are documented in [FANTRAX-SYNC.md](FANTRAX-SYNC.md). Keep the legacy standings and static roster exports independent. Validate the import in dry-run mode before enabling writes.
+
+## Phase 5A · MLB statistics foundation
+
+See [PHASE-5-DATA-ARCHITECTURE.md](PHASE-5-DATA-ARCHITECTURE.md) for the source inventory, additive V3 and local MLB season totals pilot. Phase 5B begins with staging and parity checks. Keep roster synchronization, public routes and frontend consumers stable pending approval.
+
+
+## Phase 5B · Coordinated deployment rehearsal
+
+The local V2-to-V3 rehearsal passed with the API and updated roster worker sharing the migrated database. [PHASE-5-DEPLOYMENT.md](PHASE-5-DEPLOYMENT.md) records the exact rollout and verified consumer comparison. The first recommended consumer is a read-only season totals panel in Team lineup Player details. Home leaders and trade calculations retain their existing sources pending parity and approval.

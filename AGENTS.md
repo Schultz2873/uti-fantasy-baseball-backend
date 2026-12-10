@@ -27,3 +27,8 @@ This is the standalone Spring Boot API. The sibling checkout `../uti-fantasy-rec
 - In the frontend checkout use `node --test`, `npm.cmd run typecheck:scripts` and, for frontend changes, `npm.cmd run build` on Windows. Check both repositories independently before committing.
 
 Phase 4 uses a separate private Railway cron worker. Follow [FANTRAX-SYNC.md](FANTRAX-SYNC.md) for pinned exporter releases, dry runs, private monitoring and recovery. Keep the legacy Pages exports and versioned database imports compatible.
+
+Phase 5A keeps MLB statistics on the player record and Fantrax ownership on role-specific assets. See [PHASE-5-DATA-ARCHITECTURE.md](PHASE-5-DATA-ARCHITECTURE.md) for the local import, API and rollout. Preserve SQL nulls for unavailable statistics.
+
+
+Phase 5B is rehearsal and rollout documentation only. Before future V3 activation, follow [PHASE-5-DEPLOYMENT.md](PHASE-5-DEPLOYMENT.md) to pause roster writes, coordinate both image revisions, import over private access, and preserve the production allowlist.

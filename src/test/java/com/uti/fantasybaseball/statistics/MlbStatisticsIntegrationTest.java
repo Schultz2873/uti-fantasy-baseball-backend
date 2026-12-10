@@ -1,0 +1,138 @@
+package com.uti.fantasybaseball.statistics;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@EnabledIfEnvironmentVariable(named = "PHASE1_TEST_DB_URL", matches = ".+")
+class MlbStatisticsIntegrationTest {
+    private static final String SCHEMA = "phase5_" + UUID.randomUUID().toString().replace("-", "");
+    private static final long OHTANI = 660271L;
+    private final JsonMapper json = JsonMapper.builder().build();
+    @Autowired JdbcClient jdbc;
+    @Autowired MlbStatisticsImport importer;
+    @Autowired PlatformTransactionManager transactions;
+    @LocalServerPort int port;
+    @TempDir Path directory;
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        String url = System.getenv("PHASE1_TEST_DB_URL");
+        registry.add("spring.datasource.url", () -> url + (url.contains("?") ? "&" : "?") + "currentSchema=" + SCHEMA);
+        registry.add("spring.datasource.username", () -> System.getenv("PHASE1_TEST_DB_USER"));
+        registry.add("spring.datasource.password", () -> System.getenv().getOrDefault("PHASE1_TEST_DB_PASSWORD", ""));
+        registry.add("spring.flyway.schemas", () -> SCHEMA);
+    }
+
+    @Test
+    void importsCorrectsAndReadsWithoutChangingFantasyIdentity() throws Exception {
+        assertThat(count("flyway_schema_history WHERE success AND version IS NOT NULL")).isEqualTo(3);
+        UUID player = jdbc.sql("INSERT INTO player (mlb_id, display_name) VALUES (?, 'Shohei Ohtani') RETURNING id")
+            .param(OHTANI).query(UUID.class).single();
+        jdbc.sql("INSERT INTO player_asset (player_id, role) VALUES (?, 'HITTER'), (?, 'PITCHER')")
+            .params(player, player).update();
+        var assets = jdbc.sql("SELECT id FROM player_asset ORDER BY role").query(UUID.class).list();
+
+        var first = read(snapshot(2025, "2025-12-01T00:00:00Z", 1, OHTANI));
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            importer.apply(first);
+            status.setRollbackOnly();
+        });
+        assertThat(count("mlb_stat_observation")).isZero();
+        assertThat(count("player")).isEqualTo(1);
+
+        var imported = importer.apply(first);
+        assertThat(importer.apply(first).observationId()).isEqualTo(imported.observationId());
+        assertThat(importer.apply(first).status()).isEqualTo("UNCHANGED");
+        var corrected = importer.apply(read(snapshot(2025, "2025-12-02T00:00:00Z", 2, OHTANI)));
+        assertThat(corrected.observationId()).isNotEqualTo(imported.observationId());
+        importer.apply(read(snapshot(2024, "2024-12-01T00:00:00Z", 1, OHTANI)));
+        assertThatThrownBy(() -> importer.apply(read(snapshot(2025, "2025-12-01T23:00:00Z", 3, OHTANI))))
+            .hasMessageContaining("Stale");
+
+        var bad = snapshot(2025, "2025-12-05T00:00:00Z", 99, 9999999);
+        assertThatThrownBy(() -> importer.apply(read(bad))).isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(count("player WHERE mlb_id = 9999999")).isZero();
+        assertThat(count("mlb_stat_observation")).isEqualTo(3);
+        assertThat(jdbc.sql("SELECT id FROM player_asset ORDER BY role").query(UUID.class).list()).isEqualTo(assets);
+
+        var response = json.readTree(get("/api/v1/player-stats/batting?season=2025&mlbId=660271&size=1", 200));
+        assertThat(response.path("observation").path("id").asText()).isEqualTo(corrected.observationId().toString());
+        var batter = response.path("players").get(0);
+        assertThat(batter.path("playerId").asText()).isEqualTo(player.toString());
+        assertThat(batter.path("hits").asInt()).isEqualTo(2);
+        assertThat(batter.path("homeRuns").asInt(-1)).isZero();
+        assertThat(batter.path("rbi").isNull()).isTrue();
+        assertThat(json.readTree(get("/api/v1/player-stats/pitching?season=2024&mlbId=660271", 200))
+            .path("players").get(0).path("outs").asInt()).isEqualTo(4);
+        assertThat(json.readTree(get("/api/v1/player-stats/batting?season=2025&page=1&size=1", 200))
+            .path("players").size()).isEqualTo(1);
+        assertThat(json.readTree(get("/api/v1/player-stats/batting?season=2025&mlbId=1", 200))
+            .path("total").asInt()).isZero();
+        get("/api/v1/player-stats/batting?season=2025&size=101", 400);
+    }
+
+    @Test
+    void rejectsDuplicateAndMalformedSourceRows() {
+        var duplicate = snapshot(2025, "2025-11-01T00:00:00Z", 1, OHTANI);
+        ((ObjectNode) duplicate.path("batting").get(1)).put("mlbId", OHTANI);
+        assertThatThrownBy(() -> read(duplicate)).hasMessageContaining("duplicate MLB ID");
+        var malformed = snapshot(2025, "2025-11-01T00:00:00Z", 1, OHTANI);
+        ((ObjectNode) malformed.path("pitching").get(0)).put("outs", 1.2);
+        assertThatThrownBy(() -> read(malformed)).hasMessageContaining("outs");
+    }
+
+    private ObjectNode snapshot(int season, String observed, int hits, long id) {
+        var root = json.createObjectNode().put("version", 1).put("source", "MLB_STATS_API").put("gameType", "R")
+            .put("season", season).put("observedAt", observed).put("battingCount", 2).put("pitchingCount", 1);
+        var batting = root.putArray("batting");
+        for (long mlbId : new long[]{id, 7777777}) {
+            var row = batting.addObject().put("name", mlbId == OHTANI ? "Shohei Ohtani" : "Test Player").put("mlbId", mlbId);
+            for (String field : new String[]{"gamesPlayed", "plateAppearances", "atBats", "hits", "runs", "homeRuns", "rbi", "stolenBases", "caughtStealing", "totalBases", "strikeOuts", "baseOnBalls"}) row.putNull(field);
+            row.put("atBats", 10).put("plateAppearances", 12).put("hits", hits).put("homeRuns", 0);
+        }
+        var pitcher = root.putArray("pitching").addObject().put("name", id == OHTANI ? "Shohei Ohtani" : "Test Player").put("mlbId", id);
+        for (String field : new String[]{"gamesPitched", "gamesStarted", "atBats", "hits", "earnedRuns", "wins", "losses", "qualityStarts", "saves", "blownSaves", "strikeOuts", "baseOnBalls", "outs"}) pitcher.putNull(field);
+        pitcher.put("outs", 4);
+        return root;
+    }
+
+    private MlbSeasonExport read(ObjectNode source) throws Exception {
+        return MlbSeasonExport.read(Files.write(directory.resolve("season.json"), json.writeValueAsBytes(source)));
+    }
+
+    private int count(String from) {
+        return jdbc.sql("SELECT count(*) FROM " + from).query(Integer.class).single();
+    }
+
+    private String get(String path, int expected) throws Exception {
+        try (var http = HttpClient.newHttpClient()) {
+            var response = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).build(),
+                HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(expected);
+            return response.body();
+        }
+    }
+}
