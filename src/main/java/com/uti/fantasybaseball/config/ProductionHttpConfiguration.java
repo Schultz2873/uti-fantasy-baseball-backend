@@ -23,6 +23,7 @@ import org.springframework.web.filter.CorsFilter;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 class ProductionHttpConfiguration {
     private static final String HEALTH = "/actuator/health";
+    private static final String CATEGORY_LEADERS = "/api/v1/category-leaders";
     private static final Set<String> PUBLIC_COLLECTIONS = Set.of(
         "/api/v1/leagues", "/api/v1/seasons", "/api/v1/teams");
     private static final Set<String> PLAYER_STATS = Set.of(
@@ -33,7 +34,8 @@ class ProductionHttpConfiguration {
     @Bean
     FilterRegistrationBean<Filter> productionHttpAccess(
             @Value("${uti.cors.allowed-origin}") String allowedOrigin,
-            @Value("${uti.http.public-player-stats:false}") boolean publicPlayerStats) {
+            @Value("${uti.http.public-player-stats:false}") boolean publicPlayerStats,
+            @Value("${uti.http.public-category-leaders:false}") boolean publicCategoryLeaders) {
         URI origin = URI.create(allowedOrigin);
         if (!"https".equals(origin.getScheme()) || origin.getHost() == null || origin.getRawUserInfo() != null
                 || !origin.getRawPath().isEmpty() || origin.getRawQuery() != null || origin.getRawFragment() != null) {
@@ -46,14 +48,15 @@ class ProductionHttpConfiguration {
         cors.setAllowedHeaders(List.of("Accept"));
         cors.setAllowCredentials(false);
         cors.setMaxAge(600L);
-        var corsFilter = new CorsFilter(request -> publicApi(request.getRequestURI(), publicPlayerStats) ? cors : null);
+        var corsFilter = new CorsFilter(request ->
+            publicApi(request.getRequestURI(), publicPlayerStats, publicCategoryLeaders) ? cors : null);
 
         Filter filter = (request, response, chain) -> {
             var httpRequest = (HttpServletRequest) request;
             var httpResponse = (HttpServletResponse) response;
             String path = httpRequest.getRequestURI();
             String method = httpRequest.getMethod();
-            boolean api = publicApi(path, publicPlayerStats);
+            boolean api = publicApi(path, publicPlayerStats, publicCategoryLeaders);
             if (!api && !HEALTH.equals(path)) {
                 httpResponse.setStatus(HttpServletResponse.SC_NOT_FOUND);
                 return;
@@ -71,8 +74,9 @@ class ProductionHttpConfiguration {
         return registration;
     }
 
-    private static boolean publicApi(String path, boolean publicPlayerStats) {
+    private static boolean publicApi(String path, boolean publicPlayerStats, boolean publicCategoryLeaders) {
         return PUBLIC_COLLECTIONS.contains(path) || TEAM_ROSTER.matcher(path).matches()
-            || (publicPlayerStats && PLAYER_STATS.contains(path));
+            || (publicPlayerStats && PLAYER_STATS.contains(path))
+            || (publicCategoryLeaders && CATEGORY_LEADERS.equals(path));
     }
 }

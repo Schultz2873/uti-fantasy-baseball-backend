@@ -27,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = "uti.http.public-player-stats=true")
+    properties = {"uti.http.public-player-stats=true", "uti.http.public-category-leaders=true"})
 @ActiveProfiles("production")
 @EnabledIfEnvironmentVariable(named = "PHASE1_TEST_DB_URL", matches = ".+")
 class MlbStatisticsIntegrationTest {
@@ -51,7 +51,7 @@ class MlbStatisticsIntegrationTest {
 
     @Test
     void importsCorrectsAndReadsWithoutChangingFantasyIdentity() throws Exception {
-        assertThat(count("flyway_schema_history WHERE success AND version IS NOT NULL")).isEqualTo(3);
+        assertThat(count("flyway_schema_history WHERE success AND version IS NOT NULL")).isEqualTo(4);
         UUID player = jdbc.sql("INSERT INTO player (mlb_id, display_name) VALUES (?, 'Shohei Ohtani') RETURNING id")
             .param(OHTANI).query(UUID.class).single();
         jdbc.sql("INSERT INTO player_asset (player_id, role) VALUES (?, 'HITTER'), (?, 'PITCHER')")
@@ -108,6 +108,97 @@ class MlbStatisticsIntegrationTest {
                 get("/api/v1/player-stats/" + group + "?" + query, 400);
             }
         }
+
+        String leaders = "/api/v1/category-leaders";
+        assertThat(json.readTree(get(leaders + "?season=2025", 200)).path("observation").isNull()).isTrue();
+        get(leaders + "?season=2022", 400);
+        var version2 = expandedSnapshot();
+        var expanded = read(version2);
+        var saved = importer.apply(expanded);
+        assertThat(importer.apply(expanded).status()).isEqualTo("UNCHANGED");
+        assertThatThrownBy(() -> importer.apply(read(snapshot(2025, "2025-12-07T00:00:00Z", 3, OHTANI))))
+            .hasMessageContaining("Version 1 cannot replace");
+        assertThat(count("mlb_batting_club")).isEqualTo(3);
+        assertThat(jdbc.sql("SELECT id FROM player_asset ORDER BY role").query(UUID.class).list()).isEqualTo(assets);
+        seedTwoWayOwners(assets);
+
+        var categories = json.readTree(get(leaders + "?season=2025", 200));
+        assertThat(categories.path("observation").path("id").asText()).isEqualTo(saved.observationId().toString());
+        assertThat(categories.path("leaders").size()).isEqualTo(12);
+        var homeRuns = categories.path("leaders").get(1);
+        assertThat(homeRuns.path("players").size()).isEqualTo(2);
+        assertThat(homeRuns.path("players").get(0).path("id").asLong()).isEqualTo(OHTANI);
+        assertThat(homeRuns.path("players").get(0).path("owner").asText()).isEqualTo("Batting Owner");
+        assertThat(homeRuns.path("players").get(0).path("mlbClubAbbreviation").asText()).isEqualTo("LAD");
+        assertThat(categories.path("leaders").get(5).path("value").asInt()).isEqualTo(8);
+        assertThat(categories.path("leaders").get(5).path("players").get(0).path("owner").asText())
+            .isEqualTo("Pitching Owner");
+        assertThat(categories.path("leaders").get(4).path("value").asText()).isEqualTo("1.13");
+        var batting = json.readTree(get("/api/v1/player-stats/batting?season=2025&mlbId=660271", 200))
+            .path("players").get(0);
+        assertThat(batting.path("doubles").isNull()).isTrue();
+        assertThat(batting.path("triples").asInt(-1)).isZero();
+        var invalid = expandedSnapshot();
+        ((ObjectNode) invalid.path("batting").get(0)).putArray("clubIds").add(9999);
+        assertThatThrownBy(() -> read(invalid)).hasMessageContaining("club membership");
+
+        var revised = expandedSnapshot().put("observedAt", "2025-12-07T00:00:00Z");
+        ((ObjectNode) revised.path("pitching").get(0)).putNull("holds");
+        var revision = importer.apply(read(revised));
+        var latest = json.readTree(get(leaders + "?season=2025", 200));
+        assertThat(latest.path("observation").path("id").asText()).isEqualTo(revision.observationId().toString());
+        assertThat(latest.path("leaders").get(5).path("value").asText()).isEqualTo("N/A");
+    }
+
+    private void seedTwoWayOwners(java.util.List<UUID> assets) {
+        UUID league = jdbc.sql("INSERT INTO league (slug, display_name) VALUES ('uti', 'UTI') RETURNING id")
+            .query(UUID.class).single();
+        UUID season = jdbc.sql("""
+            INSERT INTO season (league_id, year, status, source_system)
+            VALUES (?, 2027, 'ACTIVE', 'FANTRAX') RETURNING id
+            """).param(league).query(UUID.class).single();
+        UUID roster = jdbc.sql("""
+            INSERT INTO roster_snapshot (season_id, observed_on, content_hash, source_reference, source_system, observed_at)
+            VALUES (?, '2026-12-06', repeat('a', 64), 'fixture', 'FANTRAX', '2026-12-06T00:00:00Z') RETURNING id
+            """).param(season).query(UUID.class).single();
+        for (int i = 0; i < assets.size(); i++) {
+            String slug = i == 0 ? "batting" : "pitching";
+            String name = i == 0 ? "Batting Owner" : "Pitching Owner";
+            UUID team = jdbc.sql("INSERT INTO team (league_id, slug) VALUES (?, ?) RETURNING id")
+                .params(league, slug).query(UUID.class).single();
+            UUID seasonTeam = jdbc.sql("""
+                INSERT INTO season_team (season_id, league_id, team_id, display_name, legacy_slug)
+                VALUES (?, ?, ?, ?, ?) RETURNING id
+                """).params(season, league, team, name, slug).query(UUID.class).single();
+            jdbc.sql("""
+                INSERT INTO roster_snapshot_team (snapshot_id, season_id, season_team_id, source_team_name)
+                VALUES (?, ?, ?, ?)
+                """).params(roster, season, seasonTeam, name).update();
+            jdbc.sql("""
+                INSERT INTO roster_entry (snapshot_id, season_team_id, asset_id, slot, status, source_name,
+                    mlb_team, position, display_order)
+                VALUES (?, ?, ?, 'BN', 'RESERVE', 'Shohei Ohtani', 'LAD', 'UTIL', 0)
+                """).params(roster, seasonTeam, assets.get(i)).update();
+        }
+    }
+
+    private ObjectNode expandedSnapshot() {
+        var root = snapshot(2025, "2025-12-06T00:00:00Z", 3, OHTANI).put("version", 2);
+        var clubs = root.putArray("clubs");
+        clubs.addObject().put("id", 119).put("name", "Los Angeles Dodgers").put("abbreviation", "LAD");
+        clubs.addObject().put("id", 108).put("name", "Los Angeles Angels").put("abbreviation", "LAA");
+        for (int i = 0; i < 2; i++) {
+            var row = (ObjectNode) root.path("batting").get(i);
+            row.put("displayClubId", 119).put("sourceOrder", i).put("averageMilli", 300)
+                .put("triples", 0).putNull("doubles").putNull("hitByPitch").putNull("sacrificeFlies");
+            var membership = row.putArray("clubIds").add(119);
+            if (i == 0) membership.add(108);
+        }
+        var pitcher = (ObjectNode) root.path("pitching").get(0);
+        pitcher.put("displayClubId", 119).put("sourceOrder", 0).put("outs", 120)
+            .put("eraCenti", 113).put("whipMilli", 750).put("averageAgainstMilli", 160)
+            .put("saves", 3).put("holds", 6).put("blownSaves", 1).putArray("clubIds").add(119);
+        return root;
     }
 
     @Test

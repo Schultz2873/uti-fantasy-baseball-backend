@@ -159,3 +159,7 @@ The local V2-to-V3 rehearsal passed with the API and updated roster worker shari
 Implemented and verified locally against the restored post-V3 PostgreSQL 18.7 database. Team Player Details requests batting and pitching by MLB ID for 2023–2026, defaults to 2026, and keeps the 2027 fantasy lineup and The Show ratings independent. The API reads the latest MLB season observation and preserves null fields. The production routes default to disabled. The 2022 fantasy season remains standings-only.
 
 See [PHASE-6-PLAN.md](PHASE-6-PLAN.md) for the verification results and approved-release sequence. Activate and verify the backend before allowing the frontend change onto `main`. Home leaders, trade inputs, prospects, historical standings, and Fantrax sync continue to use their existing sources.
+
+## Phase 6C · PostgreSQL Home MLB leaders
+
+See [PHASE-6C-PLAN.md](PHASE-6C-PLAN.md) for the category contract, additive V4, local historical backfill, and parity checks. Home retains its legacy feed in production. The candidate API has its own disabled-by-default activation flag, and Angular enables the candidate only in the local API build. The weighted Trade Analyzer feed stays on its existing collector path.

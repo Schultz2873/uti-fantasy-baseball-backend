@@ -48,6 +48,8 @@ The read API is `GET /api/v1/player-stats/batting?season=2026&mlbId=660271&page=
 
 Phase 6A uses both endpoints in Team Player Details for MLB seasons 2023–2026, independently of the fantasy roster season. After rollout approval, set `PUBLIC_PLAYER_STATS_ENABLED=true` on the Railway API before publishing the updated frontend. The flag defaults to false and enables GET and HEAD on the two exact paths under the existing CORS policy. Clear the flag to close both paths. Import commands remain in the operator CLI. MLB leaders and Trade Analyzer are candidates for later migration after side-by-side parity checks.
 
+Phase 6C adds an independently gated Home category-leader read API using V4 observations. The existing version 1 exports, season totals and Player Details reads remain compatible. Version 2 adds nullable provider counting statistics and source rates, observed display clubs, and role-specific club memberships. League-wide totals retain one row per player and role. The Home adapter can fall back to the whole legacy MLB feed while the candidate is evaluated. See [the Phase 6C plan](PHASE-6C-PLAN.md) for the source gaps, fantasy ownership rules and verification.
+
 Keep repository queries behind Java services with typed DTOs. Future Spring AI tools may call deterministic roster analysis, player comparisons, rankings/valuation history, trade evaluation, free-agent and franchise-history services. Expose source dates and model versions with calculated results. No AI provider, keys, embeddings or vector database are needed now.
 
 ## Rollout, cost and limits

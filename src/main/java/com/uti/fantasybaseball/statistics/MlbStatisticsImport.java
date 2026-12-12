@@ -1,6 +1,7 @@
 package com.uti.fantasybaseball.statistics;
 
 import com.uti.fantasybaseball.statistics.MlbSeasonExport.Row;
+import com.uti.fantasybaseball.statistics.MlbSeasonExport.Detail;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HashMap;
@@ -28,7 +29,7 @@ class MlbStatisticsImport {
         jdbc.sql("SELECT pg_advisory_xact_lock(1946250811)").query((rs, row) -> true).single();
         var observed = input.observedAt().atOffset(ZoneOffset.UTC);
         var latest = jdbc.sql("""
-            SELECT id, observed_at, content_hash AS hash FROM mlb_stat_observation
+            SELECT id, observed_at, content_hash AS hash, export_version FROM mlb_stat_observation
             WHERE season = ? ORDER BY observed_at DESC LIMIT 1
             """).param(input.season()).query(Existing.class).optional();
         if (latest.isPresent()) {
@@ -36,12 +37,17 @@ class MlbStatisticsImport {
             if (previous.hash().equals(input.hash())) {
                 return new Result("UNCHANGED", previous.id(), input.season(), input.batting().size(), input.pitching().size());
             }
+            if (previous.exportVersion() == 2 && input.coverage() == null) {
+                throw new IllegalArgumentException("Version 1 cannot replace an expanded MLB observation");
+            }
             if (!observed.isAfter(previous.observedAt())) throw new IllegalArgumentException("Stale or conflicting MLB observation");
         }
         var observation = jdbc.sql("""
-            INSERT INTO mlb_stat_observation (source, game_type, season, observed_at, content_hash, batting_count, pitching_count)
-            VALUES ('MLB_STATS_API', 'R', ?, ?, ?, ?, ?) RETURNING id
-            """).params(input.season(), observed, input.hash(), input.batting().size(), input.pitching().size())
+            INSERT INTO mlb_stat_observation (source, game_type, season, observed_at, content_hash,
+                batting_count, pitching_count, export_version)
+            VALUES ('MLB_STATS_API', 'R', ?, ?, ?, ?, ?, ?) RETURNING id
+            """).params(input.season(), observed, input.hash(), input.batting().size(), input.pitching().size(),
+                input.coverage() == null ? 1 : 2)
             .query(UUID.class).single();
         Map<Long, UUID> players = new HashMap<>();
         input.names().forEach((mlbId, name) -> players.put(mlbId, jdbc.sql("""
@@ -50,7 +56,45 @@ class MlbStatisticsImport {
             """).params(mlbId, name).query(UUID.class).single()));
         batting(observation, players, input.batting());
         pitching(observation, players, input.pitching());
+        if (input.coverage() != null) expand(observation, players, input);
         return new Result("IMPORTED", observation, input.season(), input.batting().size(), input.pitching().size());
+    }
+
+    private void expand(UUID observation, Map<Long, UUID> players, MlbSeasonExport input) {
+        var coverage = input.coverage();
+        batch.batchUpdate("""
+            INSERT INTO mlb_observation_club (observation_id, mlb_club_id, name, abbreviation)
+            VALUES (?, ?, ?, ?)
+            """, coverage.clubs().stream()
+                .map(club -> new Object[]{observation, club.id(), club.name(), club.abbreviation()}).toList());
+        batch.batchUpdate("""
+            UPDATE mlb_batting_total
+            SET hit_by_pitch = ?, sacrifice_flies = ?, doubles = ?, triples = ?, average_milli = ?,
+                source_order = ?, display_club_id = ?, source_name = ?
+            WHERE observation_id = ? AND player_id = ?
+            """, input.batting().stream().map(row -> expandedFact(observation, players.get(row.mlbId()),
+                row.name(), coverage.batting().get(row.mlbId()))).toList());
+        batch.batchUpdate("""
+            UPDATE mlb_pitching_total
+            SET holds = ?, era_centi = ?, whip_milli = ?, average_against_milli = ?,
+                source_order = ?, display_club_id = ?, source_name = ?
+            WHERE observation_id = ? AND player_id = ?
+            """, input.pitching().stream().map(row -> expandedFact(observation, players.get(row.mlbId()),
+                row.name(), coverage.pitching().get(row.mlbId()))).toList());
+        memberships("mlb_batting_club", observation, players, coverage.batting());
+        memberships("mlb_pitching_club", observation, players, coverage.pitching());
+    }
+
+    private void memberships(String table, UUID observation, Map<Long, UUID> players, Map<Long, Detail> details) {
+        batch.batchUpdate("INSERT INTO " + table + " (observation_id, player_id, mlb_club_id) VALUES (?, ?, ?)",
+            details.entrySet().stream().flatMap(entry -> entry.getValue().clubIds().stream()
+                .map(club -> new Object[]{observation, players.get(entry.getKey()), club})).toList());
+    }
+
+    private Object[] expandedFact(UUID observation, UUID player, String name, Detail detail) {
+        var fields = new java.util.ArrayList<Object>(detail.values());
+        fields.addAll(List.of(detail.sourceOrder(), detail.displayClubId(), name, observation, player));
+        return fields.toArray();
     }
 
     private void batting(UUID observation, Map<Long, UUID> players, List<Row> rows) {
@@ -77,6 +121,6 @@ class MlbStatisticsImport {
         return fields;
     }
 
-    record Existing(UUID id, OffsetDateTime observedAt, String hash) {}
+    record Existing(UUID id, OffsetDateTime observedAt, String hash, int exportVersion) {}
     record Result(String status, UUID observationId, int season, int battingCount, int pitchingCount) {}
 }

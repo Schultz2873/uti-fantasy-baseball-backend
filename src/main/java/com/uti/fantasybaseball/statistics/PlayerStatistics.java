@@ -47,7 +47,9 @@ public class PlayerStatistics {
                               OffsetDateTime importedAt) {}
     public record StatPage<T>(Observation observation, List<T> players, int page, int size, long total) {}
     public record Batting(UUID playerId, long mlbId, String name,
-        Integer gamesPlayed, Integer plateAppearances, Integer atBats, Integer hits, Integer runs, Integer homeRuns, Integer rbi, Integer stolenBases, Integer caughtStealing, Integer totalBases, Integer strikeOuts, Integer baseOnBalls) {}
+        Integer gamesPlayed, Integer plateAppearances, Integer atBats, Integer hits, Integer runs, Integer homeRuns, Integer rbi, Integer stolenBases, Integer caughtStealing, Integer totalBases, Integer strikeOuts, Integer baseOnBalls,
+        Integer hitByPitch, Integer sacrificeFlies, Integer doubles, Integer triples) {}
     public record Pitching(UUID playerId, long mlbId, String name,
-        Integer gamesPitched, Integer gamesStarted, Integer atBats, Integer hits, Integer earnedRuns, Integer wins, Integer losses, Integer qualityStarts, Integer saves, Integer blownSaves, Integer strikeOuts, Integer baseOnBalls, Integer outs) {}
+        Integer gamesPitched, Integer gamesStarted, Integer atBats, Integer hits, Integer earnedRuns, Integer wins, Integer losses, Integer qualityStarts, Integer saves, Integer blownSaves, Integer strikeOuts, Integer baseOnBalls, Integer outs,
+        Integer holds) {}
 }
