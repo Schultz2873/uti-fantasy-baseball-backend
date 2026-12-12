@@ -14,7 +14,25 @@ class ProductionHttpConfigurationTest {
     private static final String SITE = "https://utifantasybaseball.com";
     private static final String ROSTER = "/api/v1/teams/01234567-0123-abcd-0123-0123456789ab/roster";
     private final ProductionHttpConfiguration configuration = new ProductionHttpConfiguration();
-    private final Filter filter = configuration.productionHttpAccess(SITE).getFilter();
+    private final Filter filter = configuration.productionHttpAccess(SITE, false).getFilter();
+
+    @Test
+    void statsActivationAllowsOnlyExactReadRoutesAndExistingCorsPolicy() throws Exception {
+        var enabled = configuration.productionHttpAccess(SITE, true).getFilter();
+        for (String path : List.of("/api/v1/player-stats/batting", "/api/v1/player-stats/pitching")) {
+            assertThat(send("GET", path, null, null).response().getStatus()).isEqualTo(404);
+            assertThat(send(enabled, "GET", path, SITE, null).response()
+                .getHeader("Access-Control-Allow-Origin")).isEqualTo(SITE);
+            assertThat(send(enabled, "HEAD", path, null, null).reachedApplication()).isTrue();
+            assertThat(send(enabled, "GET", path, SITE + ".invalid", null).response().getStatus()).isEqualTo(403);
+            assertThat(send(enabled, "OPTIONS", path, SITE, "HEAD").response().getStatus()).isEqualTo(200);
+            assertThat(send(enabled, "POST", path, null, null).response().getStatus()).isEqualTo(405);
+            assertThat(send(enabled, "GET", path + "/", null, null).response().getStatus()).isEqualTo(404);
+        }
+        for (String path : List.of("/api/v1/player-stats/import", "/actuator/health/database")) {
+            assertThat(send(enabled, "GET", path, null, null).response().getStatus()).isEqualTo(404);
+        }
+    }
 
     @Test
     void onlyPublicReadRoutesAndAggregateHealthReachTheApplication() throws Exception {
@@ -51,11 +69,15 @@ class ProductionHttpConfigurationTest {
     @Test
     void rejectsWildcardsAndOriginsWithPaths() {
         for (String origin : List.of("*", "http://localhost:4200", SITE + "/", SITE + "?q=a", "https://user@example.com")) {
-            assertThatIllegalArgumentException().isThrownBy(() -> configuration.productionHttpAccess(origin));
+            assertThatIllegalArgumentException().isThrownBy(() -> configuration.productionHttpAccess(origin, false));
         }
     }
 
     private Result send(String method, String path, String origin, String preflightMethod) throws Exception {
+        return send(filter, method, path, origin, preflightMethod);
+    }
+
+    private Result send(Filter filter, String method, String path, String origin, String preflightMethod) throws Exception {
         var request = new MockHttpServletRequest(method, path);
         request.setScheme("https");
         request.setServerName("api.utifantasybaseball.com");

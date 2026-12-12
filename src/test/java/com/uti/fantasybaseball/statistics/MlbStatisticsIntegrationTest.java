@@ -18,6 +18,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -25,7 +26,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = "uti.http.public-player-stats=true")
+@ActiveProfiles("production")
 @EnabledIfEnvironmentVariable(named = "PHASE1_TEST_DB_URL", matches = ".+")
 class MlbStatisticsIntegrationTest {
     private static final String SCHEMA = "phase5_" + UUID.randomUUID().toString().replace("-", "");
@@ -80,6 +83,8 @@ class MlbStatisticsIntegrationTest {
 
         var response = json.readTree(get("/api/v1/player-stats/batting?season=2025&mlbId=660271&size=1", 200));
         assertThat(response.path("observation").path("id").asText()).isEqualTo(corrected.observationId().toString());
+        assertThat(response.path("observation").path("source").asText()).isEqualTo("MLB_STATS_API");
+        assertThat(response.path("observation").path("observedAt").asText()).startsWith("2025-12-02");
         var batter = response.path("players").get(0);
         assertThat(batter.path("playerId").asText()).isEqualTo(player.toString());
         assertThat(batter.path("hits").asInt()).isEqualTo(2);
@@ -87,11 +92,22 @@ class MlbStatisticsIntegrationTest {
         assertThat(batter.path("rbi").isNull()).isTrue();
         assertThat(json.readTree(get("/api/v1/player-stats/pitching?season=2024&mlbId=660271", 200))
             .path("players").get(0).path("outs").asInt()).isEqualTo(4);
-        assertThat(json.readTree(get("/api/v1/player-stats/batting?season=2025&page=1&size=1", 200))
-            .path("players").size()).isEqualTo(1);
+        var nextPage = json.readTree(get("/api/v1/player-stats/batting?season=2025&mlbId=660271&page=1&size=1", 200));
+        assertThat(nextPage.path("players").isEmpty()).isTrue();
+        assertThat(nextPage.path("total").asInt()).isEqualTo(1);
         assertThat(json.readTree(get("/api/v1/player-stats/batting?season=2025&mlbId=1", 200))
             .path("total").asInt()).isZero();
-        get("/api/v1/player-stats/batting?season=2025&size=101", 400);
+        var unavailable = json.readTree(get("/api/v1/player-stats/batting?season=2022&mlbId=660271&size=100", 200));
+        assertThat(unavailable.path("observation").isNull()).isTrue();
+        assertThat(unavailable.path("players").isEmpty()).isTrue();
+        for (String group : new String[]{"batting", "pitching"}) {
+            for (String query : new String[]{"season=2025", "mlbId=660271", "season=1999&mlbId=1",
+                    "season=9999&mlbId=1", "season=2025&mlbId=0", "season=2025&mlbId=-1",
+                    "season=invalid&mlbId=1", "season=2025&mlbId=invalid", "season=2025&mlbId=1&size=101",
+                    "season=2025&mlbId=1&page=-1"}) {
+                get("/api/v1/player-stats/" + group + "?" + query, 400);
+            }
+        }
     }
 
     @Test

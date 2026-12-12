@@ -153,3 +153,9 @@ See [PHASE-5-DATA-ARCHITECTURE.md](PHASE-5-DATA-ARCHITECTURE.md) for the source 
 ## Phase 5B · Coordinated deployment rehearsal
 
 The local V2-to-V3 rehearsal passed with the API and updated roster worker sharing the migrated database. [PHASE-5-DEPLOYMENT.md](PHASE-5-DEPLOYMENT.md) records the exact rollout and verified consumer comparison. The first recommended consumer is a read-only season totals panel in Team lineup Player details. Home leaders and trade calculations retain their existing sources pending parity and approval.
+
+## Phase 6A · Team Player Details MLB totals
+
+Implemented and verified locally against the restored post-V3 PostgreSQL 18.7 database. Team Player Details requests batting and pitching by MLB ID for 2023–2026, defaults to 2026, and keeps the 2027 fantasy lineup and The Show ratings independent. The API reads the latest MLB season observation and preserves null fields. The production routes default to disabled. The 2022 fantasy season remains standings-only.
+
+See [PHASE-6-PLAN.md](PHASE-6-PLAN.md) for the verification results and approved-release sequence. Activate and verify the backend before allowing the frontend change onto `main`. Home leaders, trade inputs, prospects, historical standings, and Fantrax sync continue to use their existing sources.

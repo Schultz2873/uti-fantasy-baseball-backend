@@ -44,7 +44,9 @@ Next, validate standings/week/matchup/category source parity before adding leagu
 
 V3 uses the non-web local CLI and the existing PostgreSQL identity-write advisory lock with an independent statistics transaction. The season observation receipt is the last published revision. A future scheduled run ledger should also record successful unchanged checks and failed attempts. Dry runs roll back facts and identity enrichment. Preserve the existing Railway roster worker. After approval, use one bounded non-web runner for low-frequency dataset commands with separate clocks, timeout budgets, retry/backoff, authenticated logs, run receipts and per-dataset transactions. A stats failure must leave rosters and successful stats untouched. Keep private JDBC and operator-controlled manual execution. Do not share provider keys with the browser or add write endpoints.
 
-Initial read API is `GET /api/v1/player-stats/batting?season=2026&mlbId=660271&page=0&size=25` and the equivalent `pitching` path. Season is required; MLB ID is optional; identity order is stable and pages are bounded. Responses carry observation provenance and typed facts. Expose these routes in production only after review. Proposed follow-ups are a player profile by UUID or MLB ID, history across seasons, comparisons and ranked/valuation histories. Team, MLB leaders and Trade Analyzer are migration candidates after side-by-side parity checks.
+The read API is `GET /api/v1/player-stats/batting?season=2026&mlbId=660271&page=0&size=1` and the equivalent `pitching` path. Requests require an MLB season from 2000 through the current UTC year and accept page sizes from 1 to 100. Public requests also require a positive MLB ID. Responses include the source and timestamp of the latest season observation. An unavailable season returns an empty page with a null observation. A player without a record in an observed season returns an empty page with the season's observation.
+
+Phase 6A uses both endpoints in Team Player Details for MLB seasons 2023–2026, independently of the fantasy roster season. After rollout approval, set `PUBLIC_PLAYER_STATS_ENABLED=true` on the Railway API before publishing the updated frontend. The flag defaults to false and enables GET and HEAD on the two exact paths under the existing CORS policy. Clear the flag to close both paths. Import commands remain in the operator CLI. MLB leaders and Trade Analyzer are candidates for later migration after side-by-side parity checks.
 
 Keep repository queries behind Java services with typed DTOs. Future Spring AI tools may call deterministic roster analysis, player comparisons, rankings/valuation history, trade evaluation, free-agent and franchise-history services. Expose source dates and model versions with calculated results. No AI provider, keys, embeddings or vector database are needed now.
 
@@ -79,7 +81,7 @@ java -jar $phase5Jar import-mlb-stats $phase5Export --apply
 java -jar $phase5Jar import-mlb-stats $phase5Export --apply
 ```
 
-The second apply should return `UNCHANGED` with the same observation UUID. Start the API with the default profile against the test database and query batting and pitching with the example URL above. The production route allowlist intentionally continues to exclude these stats URLs.
+The second apply should return `UNCHANGED` with the same observation UUID. Start the API with the default profile against the test database and query batting and pitching with the example URL above. The production route allowlist excludes these paths by default.
 
 **Suggested Phase 5B.** Rehearse the V2-to-V3 upgrade and roster-worker compatibility in staging using a restored copy, then approve a bounded raw-stat backfill and compare the official inputs used by Home leaders and the trade model. Make the first consumer switch only after parity is demonstrated.
 
