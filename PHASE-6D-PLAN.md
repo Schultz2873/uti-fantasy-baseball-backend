@@ -42,7 +42,7 @@ Flyway runs at CLI startup, including on a dry run. The dry-run transaction roll
 - `/api/v1/fantasy-periods?season=2026`
 - `/api/v1/fantasy-period-leaders?season=2026&period=1`
 
-The local Angular API config enables `fantasyPeriodLeaders`. The production Angular config leaves it off until rollout. Home reuses the existing cards, offers a season selector and week controls, selects an active verified window when available and otherwise starts in Full Season. A weekly error or empty week leaves weekly statistics unavailable. The existing whole-feed legacy fallback applies to Full Season.
+The local Angular API config enables `fantasyPeriodLeaders`. The publication build enables it in the production configuration after the backend audit below. Home reuses the existing cards, offers a season selector and week controls, selects an active verified window when available and otherwise starts in Full Season. The 2023–2025 selections only offer Full Season. A weekly error or empty week leaves weekly statistics unavailable. The existing whole-feed legacy fallback applies to Full Season.
 
 ## Rehearsal results and release preparation
 
@@ -64,7 +64,22 @@ The rehearsal separately restored `uti-after-v4-2026-12-13.dump` into local Post
 - The exact V4 API also started on the isolated V5 database and served all four season leaderboards and Phase 6A statistics. The V5 API passed the same checks, plus local HTTP checks with the weekly flag off and on. All 14 V5 backend tests passed with PostgreSQL integration enabled.
 - Docker and WSL were unavailable locally. The rehearsal verified the worker logic and the exact Dockerfile inputs. The Linux image build, its nonroot UID/GID 10001 permission checks, and a private worker dry run using live Fantrax remain release gates. No production database connections or Railway changes were made in this review.
 
-## Production rollout after approval
+## Production backend rollout record
+
+As of December 13, 2026, the V5 backend migration and both period imports are complete. Railway serves the weekly routes with `PUBLIC_FANTASY_PERIOD_LEADERS_ENABLED=true`, the Fantrax worker is back in `--apply`, and `uti-after-v5-2026-12-13.dump` was downloaded and restoration-tested. The downloaded file's SHA-256 is `de485fd2321855b413360bf3f736a0208bf9ead461bff6fc2cd280a695e0e4c1`.
+
+- Compared each of the 24 public weekly responses with the isolated audited V5 API. All 288 category cards, 812 leader entries and 106 tied cards matched on values, MLB IDs, order, club fields, scoring timestamps and qualification metadata. The fresh production revisions have their own UUIDs and observation times.
+- Independently joined all 812 entries to the live 397-entry roster via MLB ID and fantasy role. All 556 owned entries and 256 available entries matched snapshot `7333434c-1701-4a6c-823c-fad7cacb5932`, observed December 13, 2026. Confirmed that 2026 periods 1 and 16 are extended and periods 22–24 are playoffs.
+- All 26 provisional 2027 windows matched the audited schedule. They have zero games and empty leaderboards. The 2023–2025 weekly endpoints return empty data and the season endpoints still return all 12 cards. The 2022 category endpoints return HTTP 400 and the frontend archive remains standings-only.
+- The public API returned the expected CORS headers for the site origin and rejected a foreign origin. GET, HEAD, preflight, invalid-season and restricted-path checks passed. Health, the four season leaderboards, Team roster reads and all four Ohtani season statistics checks passed.
+
+## Frontend publication checkpoint
+
+The Angular production build uses `https://api.utifantasybaseball.com/api/v1` with `fantasyPeriodLeaders: true` and retains the existing Full Season fallback. The build passed all 92 frontend tests and Angular production compilation. Chrome loaded the locally built assets under the site origin and made real production API requests. It verified Full Season and Fantasy Week navigation, 2026 period labels, the provisional 2027 empty state, 2022 archive standings, desktop and mobile widths, season caching, cards staying visible while loading, headshots and current-owner profile navigation.
+
+The frontend is prepared for manual publication. Publish the reviewed Angular changes on the branch watched by GitHub Pages, wait for the Pages workflow to succeed, and smoke-test Home, a historical full season, an extended week, a 2027 empty week and a Team owner link on the published site. For a frontend-only rollback, restore `fantasyPeriodLeaders: false` in the production Angular configuration and publish the previous Home behavior. A private recurring statistics refresh worker remains a later task, along with recovering the exact 2023–2025 Yahoo windows and refreshing the provisional 2027 schedule when Fantrax finalizes it.
+
+## Production rollout runbook
 
 1. In Railway's `production` environment, record the active deployments for `uti-fantasy-baseball-backend` and `fantrax-roster-sync`, the verified backup references and current settings. Keep auto-deploy disabled. Perform the release away from the 13:45 UTC cron window. Confirm the next schedule and the latest finished run in the worker's **Cron Runs** tab or with the CLI below.
 2. Wait for any in-flight worker run to finish. In **fantrax-roster-sync → Settings → Deploy**, set the temporary **Start Command** to `/bin/true` and retain `45 13 * * *`. Stage `ROSTER_SYNC_MODE=--dry-run` for defense in depth. Deploy the setting changes and confirm the active deployment metadata shows the no-op override and the last run is finished. Record the baseline SQL output below. If any roster or season import committed since the verified backup, take and restoration-test a fresh pre-V5 dump with the worker paused. Keep any manual roster and season imports paused throughout this window. [Railway start commands](https://docs.railway.com/builds/build-and-start-commands) · [Railway cron commands](https://docs.railway.com/cli/cron)
