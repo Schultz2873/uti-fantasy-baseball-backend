@@ -67,15 +67,23 @@ class CategoryLeaders {
             """).param(season).query(Observation.class).optional().orElse(null);
         if (observation == null) return new Response(season, null, null, List.of());
 
-        var roster = jdbc.sql("""
+        var roster = currentRoster();
+        var winners = jdbc.sql(WINNERS_SQL).param("observation", observation.id())
+            .param("snapshot", roster == null ? null : roster.id(), java.sql.Types.OTHER).query(Winner.class).list();
+        return new Response(season, observation, roster, cards(winners));
+    }
+
+    Roster currentRoster() {
+        return jdbc.sql("""
             SELECT rs.id, s.year AS season, rs.observed_on
             FROM roster_snapshot rs JOIN season s ON s.id = rs.season_id JOIN league l ON l.id = s.league_id
             WHERE l.slug = 'uti'
             ORDER BY s.year DESC, rs.observed_on DESC, rs.imported_at DESC, rs.id DESC LIMIT 1
             """).query(Roster.class).optional().orElse(null);
-        var winners = jdbc.sql(WINNERS_SQL).param("observation", observation.id())
-            .param("snapshot", roster == null ? null : roster.id(), java.sql.Types.OTHER).query(Winner.class).list();
-        return new Response(season, observation, roster, LABELS.stream().map(label -> {
+    }
+
+    static List<Leader> cards(List<Winner> winners) {
+        return LABELS.stream().map(label -> {
             var entries = winners.stream().filter(winner -> winner.label().equals(label)).toList();
             boolean pitching = switch (label) {
                 case "K", "ERA", "SV+H", "WHIP", "BAA" -> true;
@@ -83,7 +91,7 @@ class CategoryLeaders {
             };
             Object value = entries.isEmpty() ? "N/A" : format(label, entries.getFirst().value());
             return new Leader(label, pitching ? "pitching" : "hitting", value, entries.stream().map(Winner::player).toList());
-        }).toList());
+        }).toList();
     }
 
     private static Object format(String label, int value) {
@@ -101,7 +109,7 @@ class CategoryLeaders {
     public record Leader(String label, String group, Object value, List<LeaderPlayer> players) {}
     public record Response(int season, Observation observation, Roster roster, List<Leader> leaders) {}
 
-    private record Winner(String label, int value, long id, String name,
+    record Winner(String label, int value, long id, String name,
                           int mlbClubId, String mlbClubName, String mlbClubAbbreviation, String owner) {
         LeaderPlayer player() {
             return new LeaderPlayer(id, name, mlbClubId, mlbClubName, mlbClubAbbreviation, owner);

@@ -162,4 +162,8 @@ See [PHASE-6-PLAN.md](PHASE-6-PLAN.md) for the verification results and approved
 
 ## Phase 6C · PostgreSQL Home MLB leaders
 
-See [PHASE-6C-PLAN.md](PHASE-6C-PLAN.md) for the category contract, additive V4, local historical backfill, and parity checks. Home retains its legacy feed in production. The candidate API has its own disabled-by-default activation flag, and Angular enables the candidate only in the local API build. The weighted Trade Analyzer feed stays on its existing collector path.
+See [PHASE-6C-PLAN.md](PHASE-6C-PLAN.md) for the category contract, V4 backfill, and parity checks. The production API is enabled and the prepared Angular release uses it for Home leaders, with the whole legacy feed available as fallback. The December 13 parity check matched all four production observations and verified ownership against the current 2027 roster. The Angular release awaits publication. The weighted Trade Analyzer feed stays on its existing collector path.
+
+## Phase 6D · Fantasy-week MLB leaders
+
+The local V5 rehearsal loaded all 24 verified 2026 Fantrax periods and 26 provisional 2027 periods. Home uses precomputed official MLB game totals and the latest role-specific fantasy roster. The weekly production flags remain disabled. Full Season remains available for 2023–2026, and 2022 remains standings-only. See [PHASE-6D-PLAN.md](PHASE-6D-PLAN.md) for scoring windows, qualification rules, local commands and rollout preparation.

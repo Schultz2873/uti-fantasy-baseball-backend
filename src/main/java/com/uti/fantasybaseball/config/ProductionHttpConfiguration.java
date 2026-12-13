@@ -24,6 +24,7 @@ import org.springframework.web.filter.CorsFilter;
 class ProductionHttpConfiguration {
     private static final String HEALTH = "/actuator/health";
     private static final String CATEGORY_LEADERS = "/api/v1/category-leaders";
+    private static final Set<String> FANTASY_PERIODS = Set.of("/api/v1/fantasy-periods", "/api/v1/fantasy-period-leaders");
     private static final Set<String> PUBLIC_COLLECTIONS = Set.of(
         "/api/v1/leagues", "/api/v1/seasons", "/api/v1/teams");
     private static final Set<String> PLAYER_STATS = Set.of(
@@ -35,7 +36,8 @@ class ProductionHttpConfiguration {
     FilterRegistrationBean<Filter> productionHttpAccess(
             @Value("${uti.cors.allowed-origin}") String allowedOrigin,
             @Value("${uti.http.public-player-stats:false}") boolean publicPlayerStats,
-            @Value("${uti.http.public-category-leaders:false}") boolean publicCategoryLeaders) {
+            @Value("${uti.http.public-category-leaders:false}") boolean publicCategoryLeaders,
+            @Value("${uti.http.public-fantasy-period-leaders:false}") boolean publicFantasyPeriodLeaders) {
         URI origin = URI.create(allowedOrigin);
         if (!"https".equals(origin.getScheme()) || origin.getHost() == null || origin.getRawUserInfo() != null
                 || !origin.getRawPath().isEmpty() || origin.getRawQuery() != null || origin.getRawFragment() != null) {
@@ -49,14 +51,14 @@ class ProductionHttpConfiguration {
         cors.setAllowCredentials(false);
         cors.setMaxAge(600L);
         var corsFilter = new CorsFilter(request ->
-            publicApi(request.getRequestURI(), publicPlayerStats, publicCategoryLeaders) ? cors : null);
+            publicApi(request.getRequestURI(), publicPlayerStats, publicCategoryLeaders, publicFantasyPeriodLeaders) ? cors : null);
 
         Filter filter = (request, response, chain) -> {
             var httpRequest = (HttpServletRequest) request;
             var httpResponse = (HttpServletResponse) response;
             String path = httpRequest.getRequestURI();
             String method = httpRequest.getMethod();
-            boolean api = publicApi(path, publicPlayerStats, publicCategoryLeaders);
+            boolean api = publicApi(path, publicPlayerStats, publicCategoryLeaders, publicFantasyPeriodLeaders);
             if (!api && !HEALTH.equals(path)) {
                 httpResponse.setStatus(HttpServletResponse.SC_NOT_FOUND);
                 return;
@@ -74,9 +76,11 @@ class ProductionHttpConfiguration {
         return registration;
     }
 
-    private static boolean publicApi(String path, boolean publicPlayerStats, boolean publicCategoryLeaders) {
+    private static boolean publicApi(String path, boolean publicPlayerStats, boolean publicCategoryLeaders,
+                                     boolean publicFantasyPeriodLeaders) {
         return PUBLIC_COLLECTIONS.contains(path) || TEAM_ROSTER.matcher(path).matches()
             || (publicPlayerStats && PLAYER_STATS.contains(path))
-            || (publicCategoryLeaders && CATEGORY_LEADERS.equals(path));
+            || (publicCategoryLeaders && CATEGORY_LEADERS.equals(path))
+            || (publicFantasyPeriodLeaders && FANTASY_PERIODS.contains(path));
     }
 }

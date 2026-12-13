@@ -27,7 +27,8 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = {"uti.http.public-player-stats=true", "uti.http.public-category-leaders=true"})
+    properties = {"uti.http.public-player-stats=true", "uti.http.public-category-leaders=true",
+        "uti.http.public-fantasy-period-leaders=true"})
 @ActiveProfiles("production")
 @EnabledIfEnvironmentVariable(named = "PHASE1_TEST_DB_URL", matches = ".+")
 class MlbStatisticsIntegrationTest {
@@ -36,6 +37,7 @@ class MlbStatisticsIntegrationTest {
     private final JsonMapper json = JsonMapper.builder().build();
     @Autowired JdbcClient jdbc;
     @Autowired MlbStatisticsImport importer;
+    @Autowired MlbPeriodImport periods;
     @Autowired PlatformTransactionManager transactions;
     @LocalServerPort int port;
     @TempDir Path directory;
@@ -51,7 +53,7 @@ class MlbStatisticsIntegrationTest {
 
     @Test
     void importsCorrectsAndReadsWithoutChangingFantasyIdentity() throws Exception {
-        assertThat(count("flyway_schema_history WHERE success AND version IS NOT NULL")).isEqualTo(4);
+        assertThat(count("flyway_schema_history WHERE success AND version IS NOT NULL")).isEqualTo(5);
         UUID player = jdbc.sql("INSERT INTO player (mlb_id, display_name) VALUES (?, 'Shohei Ohtani') RETURNING id")
             .param(OHTANI).query(UUID.class).single();
         jdbc.sql("INSERT INTO player_asset (player_id, role) VALUES (?, 'HITTER'), (?, 'PITCHER')")
@@ -148,6 +150,53 @@ class MlbStatisticsIntegrationTest {
         var latest = json.readTree(get(leaders + "?season=2025", 200));
         assertThat(latest.path("observation").path("id").asText()).isEqualTo(revision.observationId().toString());
         assertThat(latest.path("leaders").get(5).path("value").asText()).isEqualTo("N/A");
+        verifyPeriodPublication();
+    }
+
+    private void verifyPeriodPublication() throws Exception {
+        var payload = (ObjectNode) json.readTree("""
+            {"version":1,"season":2026,"leagueId":"fixture","observedAt":"2026-04-09T00:00:00Z",
+             "periods":[{"number":1,"startsAt":"2026-04-01T20:10:00Z","endsAt":"2026-04-08T20:10:00Z","playoff":false},
+                        {"number":2,"startsAt":"2026-04-08T20:10:00Z","endsAt":"2026-04-15T20:10:00Z","playoff":true}],
+             "games":[]}
+            """);
+        var games = (tools.jackson.databind.node.ArrayNode) payload.path("games");
+        var first = (ObjectNode) json.readTree("""
+            {"gamePk":1,"officialDate":"2026-04-08","startsAt":"2026-04-08T20:09:59Z","status":"Final","facts":[
+              {"mlbId":660271,"role":"HITTER","name":"Shohei Ohtani","clubId":119,"club":"LAD","clubName":"Los Angeles Dodgers",
+               "runs":1,"homeRuns":1,"rbi":null,"totalBases":4,"baseOnBalls":0,"stolenBases":0,"caughtStealing":0,"hits":1,"atBats":4},
+              {"mlbId":660271,"role":"PITCHER","name":"Shohei Ohtani","clubId":119,"club":"LAD","clubName":"Los Angeles Dodgers",
+               "strikeOuts":5,"earnedRuns":0,"outs":9,"baseOnBalls":0,"hits":1,"atBats":10,"saves":0,"holds":0,"blownSaves":0}]}
+            """);
+        var second = first.deepCopy().put("gamePk", 2).put("startsAt", "2026-04-08T20:10:00Z");
+        ((ObjectNode) second.path("facts").get(0)).put("homeRuns", 2).put("atBats", 5);
+        games.add(first).add(second);
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            periods.apply(payload);
+            status.setRollbackOnly();
+        });
+        assertThat(count("mlb_period_revision")).isZero();
+        var receipt = periods.apply(payload);
+        assertThat(periods.apply(payload).revisionId()).isEqualTo(receipt.revisionId());
+        games.add(first);
+        assertThatThrownBy(() -> periods.apply(payload)).hasMessageContaining("Duplicate game");
+        games.remove(2);
+
+        var schedule = json.readTree(get("/api/v1/fantasy-periods?season=2026", 200)).path("periods");
+        assertThat(schedule.get(0).path("gameCount").asInt()).isEqualTo(1);
+        assertThat(schedule.get(1).path("playoff").asBoolean()).isTrue();
+        var route = "/api/v1/fantasy-period-leaders?season=2026&period=";
+        var week = json.readTree(get(route + "1", 200)).path("leaders");
+        assertThat(week.size()).isEqualTo(12);
+        assertThat(week.get(1).path("value").asInt()).isEqualTo(1);
+        assertThat(week.get(1).path("players").get(0).path("owner").asText()).isEqualTo("Batting Owner");
+        assertThat(week.get(3).path("players").get(0).path("owner").asText()).isEqualTo("Pitching Owner");
+        assertThat(week.get(2).path("value").asText()).isEqualTo("N/A");
+        assertThat(week.get(7).path("value").asText()).isEqualTo("N/A");
+        assertThat(week.get(4).path("value").asText()).isEqualTo("0.00");
+        assertThat(json.readTree(get(route + "2", 200)).path("leaders").get(1).path("value").asInt()).isEqualTo(2);
+        get(route + "0", 400);
+        get("/api/v1/fantasy-periods?season=2022", 400);
     }
 
     private void seedTwoWayOwners(java.util.List<UUID> assets) {

@@ -57,7 +57,17 @@ The 2026 `EXPLAIN (ANALYZE, BUFFERS)` read 751 batting and 868 pitching facts fr
 
 ## API and activation
 
-The read route is `GET /api/v1/category-leaders?season=2026`. Its production GET/HEAD allowlist entry is controlled by `PUBLIC_CATEGORY_LEADERS_ENABLED`, disabled by default and independent of Player Details. The response identifies the one statistics observation and the separate UTI roster observation. Seasons without a version 2 observation return no database leaders. Home falls back to both legacy groups together when the candidate is unavailable. The Angular local API configuration enables the candidate, and the production build retains the legacy loader.
+The read route is `GET /api/v1/category-leaders?season=2026`. Its production GET/HEAD allowlist entry is controlled by `PUBLIC_CATEGORY_LEADERS_ENABLED`, disabled by default and independent of Player Details. The response identifies the one statistics observation and the separate UTI roster observation. Seasons without a version 2 observation return no database leaders. Home falls back to both legacy groups together when the database response fails or is incomplete. The prepared Angular production release activates the database client and retains the legacy loader for fallback.
+
+## December 13, 2026 frontend release checkpoint
+
+Production V4 and the historical backfill were completed before frontend publication. The operator recorded 2,374 players, 397 assets, 397 identifiers, 4 roster snapshots with 1,588 entries, and 8 MLB observations with 6,054 batting and 6,918 pitching records. The worker is back in `--apply`. Both production statistics flags are enabled.
+
+The four live public leaderboards matched the audited V2 observation IDs, card values, player IDs, tie order, and club metadata. All 50 role-specific owners matched 2027 roster snapshot `a3ce8d62-e7f5-4411-b3d5-5b2645a8c699`, observed December 13. No owner changed from the audited responses. The public API returns `400` for 2022 under its minimum-season validation. The frontend skips both leader sources for seasons before 2023. The historical archive continues to show final standings for 2022.
+
+The release configuration sets `homeCategoryLeaders: true` in `src/shared/league-api/league-api-config.production.ts` and uses `https://api.utifantasybaseball.com/api/v1`. All 91 frontend tests and the Angular production build passed. Local Chrome served that build under the site origin and sent real HTTPS requests to the production API. Home, Team, Trade Analyzer, MLB Top 100 and the 2022 and 2023 standings archives passed. The redesigned 760px modal passed desktop and narrow-phone checks, including advanced stats, season history, source date, single-role panels, separate two-way assets and keyboard focus. A separate simulated leaderboard failure exercised the whole legacy fallback in the production build. Tests cover incomplete responses and confirm that 2022 requests neither leader source.
+
+The reviewed frontend is on `redesign` and awaits publication through GitHub Desktop. The Pages workflow publishes from `main`. After the reviewed release reaches `main`, verify the Pages run and the production smoke checks in steps 10 and 11. The frontend flag remains the rollback switch for the Home data source.
 
 Verification passed all 13 backend tests, 90 frontend tests and the Angular production build. A local Chrome run rendered the database-backed Home cards, checked tie navigation and role-specific ownership, then simulated an API failure and verified the full legacy fallback.
 
