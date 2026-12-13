@@ -53,7 +53,7 @@ class MlbStatisticsIntegrationTest {
 
     @Test
     void importsCorrectsAndReadsWithoutChangingFantasyIdentity() throws Exception {
-        assertThat(count("flyway_schema_history WHERE success AND version IS NOT NULL")).isEqualTo(5);
+        assertThat(count("flyway_schema_history WHERE success AND version IS NOT NULL")).isEqualTo(6);
         UUID player = jdbc.sql("INSERT INTO player (mlb_id, display_name) VALUES (?, 'Shohei Ohtani') RETURNING id")
             .param(OHTANI).query(UUID.class).single();
         jdbc.sql("INSERT INTO player_asset (player_id, role) VALUES (?, 'HITTER'), (?, 'PITCHER')")
@@ -197,6 +197,28 @@ class MlbStatisticsIntegrationTest {
         assertThat(json.readTree(get(route + "2", 200)).path("leaders").get(1).path("value").asInt()).isEqualTo(2);
         get(route + "0", 400);
         get("/api/v1/fantasy-periods?season=2022", 400);
+
+        payload.put("observedAt", "2026-04-09T01:00:00Z");
+        games.remove(1);
+        assertThat(periods.applyDelta(payload, receipt.revisionId()).changedGames()).isZero();
+        assertThat(count("mlb_game_sync_state")).isEqualTo(1);
+        ((ObjectNode) first.path("facts").get(0)).put("homeRuns", 3);
+        var preview = new TransactionTemplate(transactions).execute(status -> {
+            var outcome = periods.applyDelta(payload, receipt.revisionId());
+            status.setRollbackOnly();
+            return outcome;
+        });
+        assertThat(preview.changedGames()).isEqualTo(1);
+        assertThat(count("mlb_period_revision")).isEqualTo(1);
+        var corrected = periods.applyDelta(payload, receipt.revisionId());
+        assertThat(corrected.changedGames()).isEqualTo(1);
+        assertThat(count("mlb_period_game")).isEqualTo(2);
+        assertThat(json.readTree(get(route + "1", 200)).path("leaders").get(1).path("value").asInt()).isEqualTo(3);
+        assertThat(json.readTree(get(route + "2", 200)).path("leaders").get(1).path("value").asInt()).isEqualTo(2);
+        assertThatThrownBy(() -> periods.applyDelta(payload, receipt.revisionId())).hasMessageContaining("revision changed");
+        first.putArray("facts");
+        assertThatThrownBy(() -> periods.applyDelta(payload, corrected.revisionId())).hasMessageContaining("Incomplete box score");
+        assertThat(count("mlb_period_revision")).isEqualTo(2);
     }
 
     private void seedTwoWayOwners(java.util.List<UUID> assets) {

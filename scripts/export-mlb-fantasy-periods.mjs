@@ -9,15 +9,23 @@ const fields = {
   PITCHER: ['strikeOuts', 'earnedRuns', 'outs', 'baseOnBalls', 'hits', 'atBats', 'saves', 'holds', 'blownSaves'],
 };
 
-async function request(url, options) {
+export async function request(url, options, onAttempt = () => {}) {
   for (let attempt = 0; ; attempt++) {
+    onAttempt();
+    let retryAfter = 0;
     try {
       const response = await fetch(url, { ...options, signal: AbortSignal.timeout(25000) });
+      const retry = response.headers.get('Retry-After');
+      if (retry) retryAfter = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+      if (!response.ok && response.status < 500 && ![408, 429].includes(response.status)) {
+        throw Object.assign(Error(`HTTP ${response.status} from ${new URL(url).hostname}`), { permanent: true });
+      }
       if (!response.ok) throw Error(`HTTP ${response.status} from ${url.hostname ?? new URL(url).hostname}`);
       return await response.json();
     } catch (error) {
-      if (attempt === 3) throw error;
-      await new Promise(resolve => setTimeout(resolve, 800 * (attempt + 1)));
+      if (attempt === 3 || error.permanent) throw error;
+      if (retryAfter > 60000) throw Error('Provider retry delay exceeds the collection window');
+      await new Promise(resolve => setTimeout(resolve, Math.max(retryAfter || 0, 800 * (attempt + 1)) + Math.random() * 250));
     }
   }
 }
@@ -26,8 +34,8 @@ function parseTime(value) {
   return new Date(value.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')).toISOString();
 }
 
-async function scoringPeriods(season, leagueId) {
-  const response = await request(new URL(`https://www.fantrax.com/fxea/general/getLeagueInfo?leagueId=${leagueId}`), {
+export async function scoringPeriods(season, leagueId, load = request) {
+  const response = await load(new URL(`https://www.fantrax.com/fxea/general/getLeagueInfo?leagueId=${leagueId}`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ leagueId, excludePlayerInfo: true }),
@@ -44,13 +52,15 @@ async function scoringPeriods(season, leagueId) {
 
 export function selectGames(dates, periods) {
   const unique = new Map();
+  const windows = periods.map(period => [Date.parse(period.startsAt), Date.parse(period.endsAt)]);
   for (const day of dates) {
     for (const game of day.games) {
       if (game.gameType !== 'R' || !finalized.has(game.status.detailedState)) continue;
       // MLB can list one suspended game on both dates. Only the original official listing establishes its time.
       if (day.date !== game.officialDate || game.resumedFromDate) continue;
       const startsAt = parseTime(game.gameDate);
-      if (!periods.some(period => startsAt >= period.startsAt && startsAt < period.endsAt)) continue;
+      const start = Date.parse(startsAt);
+      if (!windows.some(([first, end]) => start >= first && start < end)) continue;
       const previous = unique.get(game.gamePk);
       if (previous && previous.startsAt !== startsAt) throw Error(`Conflicting game start for ${game.gamePk}`);
       unique.set(game.gamePk, { gamePk: game.gamePk, officialDate: game.officialDate, startsAt, status: game.status.detailedState });
@@ -59,7 +69,7 @@ export function selectGames(dates, periods) {
   return [...unique.values()].sort((a, b) => a.gamePk - b.gamePk);
 }
 
-async function factsFor(game, abbreviations, cache) {
+export async function factsFor(game, abbreviations, cache, load = request) {
   const file = cache && resolve(cache, `${game.gamePk}.json`);
   if (file) {
     try { return JSON.parse(await readFile(file, 'utf8')).map(fact => ({
@@ -68,10 +78,14 @@ async function factsFor(game, abbreviations, cache) {
       if (error.code !== 'ENOENT') throw error;
     }
   }
-  const { teams } = await request(mlb + `game/${game.gamePk}/boxscore`);
+  const { teams } = await load(mlb + `game/${game.gamePk}/boxscore`);
   if (!teams?.home?.players || !teams?.away?.players) throw Error(`Incomplete box score for ${game.gamePk}`);
   const facts = [];
   for (const { team, players } of Object.values(teams)) {
+    if (!Object.values(players).some(player => Object.keys(player.stats?.batting ?? {}).length)
+        || !Object.values(players).some(player => Object.keys(player.stats?.pitching ?? {}).length)) {
+      throw Error(`Incomplete club lines for ${game.gamePk}`);
+    }
     const club = abbreviations.get(team.id);
     if (!club) throw Error(`Unknown MLB club ${team.id}`);
     for (const { person, stats } of Object.values(players)) {

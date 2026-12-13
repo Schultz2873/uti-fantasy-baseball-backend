@@ -1,0 +1,31 @@
+FROM eclipse-temurin:21-jdk-jammy AS build
+WORKDIR /build
+COPY .mvn/wrapper/maven-wrapper.properties .mvn/wrapper/
+COPY --chmod=0755 mvnw ./
+COPY pom.xml ./
+COPY src/ src/
+RUN ./mvnw -B -ntp clean verify
+
+FROM node:24-bookworm-slim AS exporter
+ARG MLB_SYNC_EXPORTER_REF=ea991a6590cccac9dc327ba01034d8eab799318c
+RUN node -e 'if (!/^[a-f0-9]{40}$/.test(process.env.MLB_SYNC_EXPORTER_REF ?? "")) process.exit(1)'
+WORKDIR /exporter
+ADD https://raw.githubusercontent.com/Schultz2873/uti-fantasy-recap/${MLB_SYNC_EXPORTER_REF}/scripts/player-values/update-mlb-stat-values.mjs ./
+ADD https://raw.githubusercontent.com/Schultz2873/uti-fantasy-recap/${MLB_SYNC_EXPORTER_REF}/scripts/player-values/player-stat-model.mjs ./
+
+FROM eclipse-temurin:21-jre-noble
+ARG MLB_SYNC_EXPORTER_REF=ea991a6590cccac9dc327ba01034d8eab799318c
+ENV SPRING_PROFILES_ACTIVE=production \
+    MLB_SYNC_EXPORTER_REF=${MLB_SYNC_EXPORTER_REF} \
+    MLB_SYNC_SEASON_EXPORTER=/app/exporter/update-mlb-stat-values.mjs
+WORKDIR /app
+COPY --chmod=0644 --from=build /build/target/fantasybaseball-*.jar /app/app.jar
+COPY --from=exporter /usr/local/bin/node /usr/local/bin/node
+COPY --chmod=0644 --from=exporter /exporter/* /app/exporter/
+COPY --chmod=0644 scripts/collect-mlb-season.mjs scripts/collect-mlb-sync.mjs scripts/export-mlb-fantasy-periods.mjs /app/scripts/
+COPY --chmod=0755 scripts/run-mlb-sync.sh /app/run-mlb-sync.sh
+USER 10001:10001
+RUN node --version && node --check scripts/collect-mlb-sync.mjs && node --check scripts/collect-mlb-season.mjs \
+    && test -r "$MLB_SYNC_SEASON_EXPORTER" && test -r /app/exporter/player-stat-model.mjs && test -r /app/app.jar \
+    && /bin/sh -n /app/run-mlb-sync.sh
+ENTRYPOINT ["/bin/sh", "/app/run-mlb-sync.sh"]

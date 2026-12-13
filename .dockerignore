@@ -24,3 +24,8 @@
 !imports/uti-2027-sync-manifest.json
 !scripts/
 !scripts/run-fantrax-sync.sh
+!Dockerfile.mlb-sync
+!scripts/collect-mlb-season.mjs
+!scripts/collect-mlb-sync.mjs
+!scripts/export-mlb-fantasy-periods.mjs
+!scripts/run-mlb-sync.sh

@@ -49,6 +49,15 @@ class MlbPeriodImport {
 
     @Transactional
     public Receipt apply(JsonNode document) {
+        return publish(document, false, null);
+    }
+
+    @Transactional
+    public Receipt applyDelta(JsonNode document, UUID expectedRevision) {
+        return publish(document, true, expectedRevision);
+    }
+
+    private Receipt publish(JsonNode document, boolean delta, UUID expectedRevision) {
         var payload = validate(document);
         jdbc.sql("SELECT pg_advisory_xact_lock(1946250811)").query((rs, row) -> true).single();
         var latest = jdbc.sql("""
@@ -57,16 +66,48 @@ class MlbPeriodImport {
             """).param(payload.season()).query(Previous.class).optional().orElse(null);
         int oldGames = jdbc.sql("SELECT count(*) FROM mlb_period_game WHERE season = ?")
             .param(payload.season()).query(Integer.class).single();
+        var games = payload.games();
+        if (delta) {
+            require(java.util.Objects.equals(expectedRevision, latest == null ? null : latest.id()),
+                "Scoring revision changed during collection");
+            require(games.isArray(), "Missing game delta");
+            for (var game : games) {
+                var start = OffsetDateTime.parse(game.path("startsAt").asText());
+                boolean inPeriod = false;
+                for (var period : payload.periods()) {
+                    if (!start.isBefore(OffsetDateTime.parse(period.path("startsAt").asText()))
+                        && start.isBefore(OffsetDateTime.parse(period.path("endsAt").asText()))) {
+                        inPeriod = true;
+                        break;
+                    }
+                }
+                require(inPeriod, "Game falls outside the approved scoring periods");
+            }
+        }
         if (latest != null) {
             require(latest.fantraxLeagueId().equals(payload.leagueId()), "Fantrax league ID changed");
-            if (latest.contentHash().equals(payload.hash())) {
-                return new Receipt("UNCHANGED", latest.id(), payload.season(), payload.periods().size(), oldGames);
+        }
+        if (delta) {
+            boolean sameSchedule = latest != null && sameSchedule(latest.id(), payload.periods().toString());
+            require(oldGames == 0 || sameSchedule, "Published scoring period boundaries changed; review before refreshing");
+            if (!games.isEmpty()) {
+                require(!hasChangedAttribution(payload.season(), games.toString()), "Published game attribution changed");
+                recordChecks(payload.season(), payload.observedAt(), games.toString());
+                games = changedGames(payload.season(), games.toString());
             }
+            if (sameSchedule && games.isEmpty()) {
+                return new Receipt("UNCHANGED", latest.id(), payload.season(), payload.periods().size(), oldGames, 0);
+            }
+        } else {
+            if (latest != null && latest.contentHash().equals(payload.hash())) {
+                return new Receipt("UNCHANGED", latest.id(), payload.season(), payload.periods().size(), oldGames, 0);
+            }
+            require(games.isNull() ? oldGames == 0 : games.size() >= oldGames,
+                "Period export is missing previously imported games; review before refreshing");
+        }
+        if (latest != null) {
             require(payload.observedAt().isAfter(latest.observedAt()), "Stale or conflicting period observation");
         }
-        var games = payload.games();
-        require(games.isNull() ? oldGames == 0 : games.size() >= oldGames,
-            "Period export is missing previously imported games; review before refreshing");
         UUID revision = jdbc.sql("""
             INSERT INTO mlb_period_revision (season, fantrax_league_id, observed_at, content_hash)
             VALUES (?, ?, ?, ?) RETURNING id
@@ -79,14 +120,16 @@ class MlbPeriodImport {
             """).param("revision", revision).param("periods", payload.periods().toString()).update();
         if (games.isArray() && !games.isEmpty()) {
             var source = games.toString();
-            require(jdbc.sql("""
+            require(delta || jdbc.sql("""
                 SELECT count(*) FROM mlb_period_game
                 WHERE season = :season AND game_pk NOT IN (
                     SELECT g."gamePk" FROM %s
                 )
                 """.formatted(GAME_INPUT)).param("season", payload.season()).param("games", source)
                 .query(Integer.class).single() == 0, "Previously imported game IDs are missing");
-            replaceGameFacts(payload.season(), source);
+            replaceGameFacts(payload.season(), source, delta);
+        }
+        if (games.isArray() && (delta || !games.isEmpty())) {
             jdbc.sql("""
                 UPDATE mlb_scoring_period p SET game_count = c.games,
                     minimum_ab = greatest(5, ceil(c.games * 10 / 90.0)::integer),
@@ -100,11 +143,21 @@ class MlbPeriodImport {
                 """).param("season", payload.season()).param("revision", revision).update();
             jdbc.sql(publishSql).param("season", payload.season()).param("revision", revision).update();
         }
-        return new Receipt("IMPORTED", revision, payload.season(), payload.periods().size(), games.size());
+        return new Receipt("IMPORTED", revision, payload.season(), payload.periods().size(),
+            delta ? jdbc.sql("SELECT count(*) FROM mlb_period_game WHERE season = ?")
+                .param(payload.season()).query(Integer.class).single() : games.isArray() ? games.size() : 0,
+            games.isArray() ? games.size() : 0);
     }
 
-    private void replaceGameFacts(int season, String games) {
-        jdbc.sql("DELETE FROM mlb_period_game WHERE season = ?").param(season).update();
+    private void replaceGameFacts(int season, String games, boolean delta) {
+        if (delta) {
+            jdbc.sql("""
+                DELETE FROM mlb_period_game WHERE season = :season AND game_pk IN (SELECT g."gamePk" FROM %s)
+                """.formatted(GAME_INPUT)).param("season", season).param("games", games).update();
+        } else {
+            jdbc.sql("DELETE FROM mlb_game_sync_state WHERE season = ?").param(season).update();
+            jdbc.sql("DELETE FROM mlb_period_game WHERE season = ?").param(season).update();
+        }
         jdbc.sql("""
             INSERT INTO mlb_period_game (game_pk, season, official_date, starts_at, status)
             SELECT "gamePk", :season, "officialDate", "startsAt", status FROM %s
@@ -125,6 +178,59 @@ class MlbPeriodImport {
                 f.hits, f."atBats", f."strikeOuts", f."earnedRuns", f.outs, f.saves, f.holds, f."blownSaves"
             FROM %s JOIN player p ON p.mlb_id = f."mlbId"
             """.formatted(FACT_INPUT)).param("games", games).update();
+    }
+
+    private boolean sameSchedule(UUID revision, String periods) {
+        return jdbc.sql("""
+            SELECT NOT EXISTS (
+                SELECT number, "startsAt", "endsAt", playoff
+                FROM jsonb_to_recordset(CAST(:periods AS jsonb))
+                    AS p(number integer, "startsAt" timestamptz, "endsAt" timestamptz, playoff boolean)
+                EXCEPT SELECT period_number, starts_at, ends_at, playoff FROM mlb_scoring_period WHERE revision_id = :revision
+            ) AND (SELECT count(*) FROM mlb_scoring_period WHERE revision_id = :revision) =
+                jsonb_array_length(CAST(:periods AS jsonb))
+            """).param("periods", periods).param("revision", revision).query(Boolean.class).single();
+    }
+
+    private boolean hasChangedAttribution(int season, String games) {
+        return jdbc.sql("""
+            SELECT EXISTS (SELECT 1 FROM %s JOIN mlb_period_game old ON old.game_pk = g."gamePk"
+                WHERE old.season <> :season OR old.official_date <> g."officialDate" OR old.starts_at <> g."startsAt")
+            """.formatted(GAME_INPUT)).param("season", season).param("games", games).query(Boolean.class).single();
+    }
+
+    private void recordChecks(int season, OffsetDateTime observed, String games) {
+        jdbc.sql("""
+            INSERT INTO mlb_game_sync_state (season, game_pk, checked_at)
+            SELECT :season, g."gamePk", :observed FROM %s
+            ON CONFLICT (season, game_pk) DO UPDATE SET checked_at = EXCLUDED.checked_at
+            WHERE mlb_game_sync_state.checked_at < EXCLUDED.checked_at
+            """.formatted(GAME_INPUT)).param("season", season).param("observed", observed)
+            .param("games", games).update();
+    }
+
+    private JsonNode changedGames(int season, String games) {
+        var changed = jdbc.sql("""
+            SELECT coalesce(jsonb_agg(to_jsonb(g) ORDER BY g."gamePk"), '[]'::jsonb)::text
+            FROM %s LEFT JOIN mlb_period_game old ON old.season = :season AND old.game_pk = g."gamePk"
+            LEFT JOIN LATERAL (
+                SELECT jsonb_agg(jsonb_build_object(
+                    'mlbId',p.mlb_id,'name',f.source_name,'role',f.role,'clubId',f.club_id,'club',f.club,'clubName',f.club_name,
+                    'baseOnBalls',f.walks,'hits',f.hits,'atBats',f.at_bats
+                ) || CASE WHEN f.role = 'HITTER' THEN jsonb_build_object(
+                    'runs',f.runs,'homeRuns',f.home_runs,'rbi',f.rbi,'totalBases',f.total_bases,
+                    'stolenBases',f.steals,'caughtStealing',f.caught_stealing
+                ) ELSE jsonb_build_object(
+                    'strikeOuts',f.strikeouts,'earnedRuns',f.earned_runs,'outs',f.outs,
+                    'saves',f.saves,'holds',f.holds,'blownSaves',f.blown_saves
+                ) END ORDER BY p.mlb_id, f.club_id, f.role) AS facts
+                FROM mlb_period_game_fact f JOIN player p ON p.id = f.player_id WHERE f.game_pk = old.game_pk
+            ) current ON true
+            WHERE old.game_pk IS NULL OR old.status <> g.status OR current.facts IS DISTINCT FROM
+               (SELECT jsonb_agg(f ORDER BY (f->>'mlbId')::bigint, (f->>'clubId')::integer, f->>'role')
+                FROM jsonb_array_elements(g.facts) f)
+            """.formatted(GAME_INPUT)).param("season", season).param("games", games).query(String.class).single();
+        return JsonMapper.builder().build().readTree(changed);
     }
 
     private static Payload validate(JsonNode document) {
@@ -198,5 +304,5 @@ class MlbPeriodImport {
     private record Payload(int season, String leagueId, OffsetDateTime observedAt, JsonNode periods, JsonNode games,
                            String hash) {}
     record Previous(UUID id, OffsetDateTime observedAt, String contentHash, String fantraxLeagueId) {}
-    record Receipt(String status, UUID revisionId, int season, int periods, int games) {}
+    record Receipt(String status, UUID revisionId, int season, int periods, int games, int changedGames) {}
 }

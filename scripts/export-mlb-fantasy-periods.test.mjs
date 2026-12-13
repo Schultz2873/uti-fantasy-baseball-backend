@@ -14,6 +14,6 @@ test('game-time cutoff, two doubleheader game IDs, and original suspended-game a
       game(4, start, 'Postponed'), game(5, start, 'Cancelled'), original] },
     { date: '2026-04-07', games: [{ ...original, resumedFromDate: date, gameDate: '2026-04-07T17:00:00Z' }] },
   ];
-  assert.deepEqual(selectGames(days, [{ startsAt: '2026-04-06T20:10:00.000Z', endsAt: '2026-04-07T20:10:00.000Z' }])
+  assert.deepEqual(selectGames(days, [{ startsAt: '2026-04-06T20:10:00Z', endsAt: '2026-04-07T20:10:00Z' }])
     .map(item => item.gamePk), [2, 3]);
 });

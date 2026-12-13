@@ -4,6 +4,7 @@ import com.uti.fantasybaseball.importing.RosterImportCommand;
 import com.uti.fantasybaseball.importing.RosterSyncCommand;
 import com.uti.fantasybaseball.statistics.MlbStatisticsCommand;
 import com.uti.fantasybaseball.statistics.MlbPeriodCommand;
+import com.uti.fantasybaseball.statistics.MlbSyncCommand;
 import java.io.IOException;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -26,6 +27,10 @@ public class FantasybaseballApplication {
 		}
 		if (args.length > 0 && "import-mlb-periods".equals(args[0])) {
 			MlbPeriodCommand.run(args);
+			return;
+		}
+		if (args.length > 0 && "sync-mlb".equals(args[0])) {
+			MlbSyncCommand.run(args);
 			return;
 		}
 		SpringApplication.run(FantasybaseballApplication.class, args);
