@@ -23,15 +23,15 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 class MlbPeriodImport {
     private static final Set<String> FINAL_STATUSES = Set.of("Final", "Completed Early", "Game Over");
-    private static final List<String> BATTING_FIELDS = List.of("runs", "homeRuns", "rbi", "totalBases",
+    static final List<String> BATTING_FIELDS = List.of("runs", "homeRuns", "rbi", "totalBases",
         "baseOnBalls", "stolenBases", "caughtStealing", "hits", "atBats");
-    private static final List<String> PITCHING_FIELDS = List.of("strikeOuts", "earnedRuns", "outs",
+    static final List<String> PITCHING_FIELDS = List.of("strikeOuts", "earnedRuns", "outs",
         "baseOnBalls", "hits", "atBats", "saves", "holds", "blownSaves");
     private static final String GAME_INPUT = """
         jsonb_to_recordset(CAST(:games AS jsonb)) AS g(
             "gamePk" integer, "officialDate" date, "startsAt" timestamptz, status text, facts jsonb)
         """;
-    private static final String FACT_INPUT = GAME_INPUT + """
+    static final String FACT_INPUT = GAME_INPUT + """
         CROSS JOIN LATERAL jsonb_to_recordset(g.facts) AS f(
             "mlbId" bigint, name text, role text, "clubId" integer, club text, "clubName" text,
             runs integer, "homeRuns" integer, rbi integer, "totalBases" integer, "baseOnBalls" integer,
@@ -43,8 +43,13 @@ class MlbPeriodImport {
 
     MlbPeriodImport(JdbcClient jdbc) throws IOException {
         this.jdbc = jdbc;
-        publishSql = new ClassPathResource("statistics/publish-period-leaders.sql")
-            .getContentAsString(StandardCharsets.UTF_8);
+        publishSql = rankingSql("publish-period-leaders.sql");
+    }
+
+    static String rankingSql(String file) throws IOException {
+        return new ClassPathResource("statistics/" + file).getContentAsString(StandardCharsets.UTF_8)
+            .replace("@rank@", new ClassPathResource("statistics/rank-period-leaders.sql")
+                .getContentAsString(StandardCharsets.UTF_8));
     }
 
     @Transactional

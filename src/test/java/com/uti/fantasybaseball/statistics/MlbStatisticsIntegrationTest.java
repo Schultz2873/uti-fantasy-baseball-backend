@@ -38,6 +38,7 @@ class MlbStatisticsIntegrationTest {
     @Autowired JdbcClient jdbc;
     @Autowired MlbStatisticsImport importer;
     @Autowired MlbPeriodImport periods;
+    @Autowired MlbPeriodLeaders periodLeaders;
     @Autowired PlatformTransactionManager transactions;
     @LocalServerPort int port;
     @TempDir Path directory;
@@ -219,6 +220,39 @@ class MlbStatisticsIntegrationTest {
         first.putArray("facts");
         assertThatThrownBy(() -> periods.applyDelta(payload, corrected.revisionId())).hasMessageContaining("Incomplete box score");
         assertThat(count("mlb_period_revision")).isEqualTo(2);
+        verifyLiveHandoff(payload, second, corrected.revisionId());
+    }
+
+    private void verifyLiveHandoff(ObjectNode payload, ObjectNode template, UUID revision) throws Exception {
+        var window = periodLeaders.schedule(2026).periods().getFirst();
+        var now = java.time.Instant.parse("2026-04-08T20:09:59Z");
+        var live = template.deepCopy().put("gamePk", 3).put("startsAt", "2026-04-08T18:00:00Z");
+        var batting = (ObjectNode) live.path("facts").get(0);
+        batting.put("homeRuns", 1);
+        var overlay = json.createArrayNode().add(live);
+        var checkedAt = now.atOffset(java.time.ZoneOffset.UTC);
+        var early = periodLeaders.overlay(2026, window, now, new MlbLivePeriodSource.Feed(overlay, 2), checkedAt, false);
+        assertThat(early.freshness().mode()).isEqualTo("provisional");
+        assertThat(early.period().gameCount()).isEqualTo(2);
+        assertThat(early.leaders().get(1).value()).isEqualTo(4);
+        assertThat(early.leaders().get(1).players().getFirst().owner()).isEqualTo("Batting Owner");
+        batting.put("homeRuns", 2);
+        long overlayStarted = System.nanoTime();
+        var latest = periodLeaders.overlay(2026, window, now, new MlbLivePeriodSource.Feed(overlay, 2), checkedAt, true);
+        if (System.getenv("PHASE6E3_REPLAY_DIR") != null) {
+            System.out.printf("Warm local SQL/ownership overlay: %.1f ms%n",
+                (System.nanoTime() - overlayStarted) / 1_000_000.0);
+        }
+        assertThat(latest.leaders().get(1).value()).isEqualTo(5);
+        assertThat(latest.freshness().stale()).isTrue();
+        payload.put("observedAt", "2026-04-09T02:00:00Z").set("games", overlay);
+        periods.applyDelta(payload, revision);
+        var published = periodLeaders.overlay(2026, window, now, new MlbLivePeriodSource.Feed(overlay, 2), checkedAt, false);
+        assertThat(published.freshness().mode()).isEqualTo("finalized");
+        assertThat(published.period().gameCount()).isEqualTo(2);
+        assertThat(published.leaders()).isEqualTo(latest.leaders());
+        var historical = json.readTree(get("/api/v1/fantasy-period-leaders?season=2026&period=1&onDemand=true", 200));
+        assertThat(historical.has("freshness")).isFalse();
     }
 
     private void seedTwoWayOwners(java.util.List<UUID> assets) {

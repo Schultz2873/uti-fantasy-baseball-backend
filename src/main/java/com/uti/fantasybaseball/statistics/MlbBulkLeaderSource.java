@@ -19,7 +19,7 @@ import tools.jackson.databind.json.JsonMapper;
 class MlbBulkLeaderSource {
     private static final String ENDPOINT = "https://statsapi.mlb.com/api/v1/stats";
     private static final int LIMIT = 5000;
-    private static final Map<Integer, String> CLUBS = Map.ofEntries(
+    static final Map<Integer, String> CLUBS = Map.ofEntries(
         Map.entry(108, "LAA"), Map.entry(109, "AZ"), Map.entry(110, "BAL"), Map.entry(111, "BOS"),
         Map.entry(112, "CHC"), Map.entry(113, "CIN"), Map.entry(114, "CLE"), Map.entry(115, "COL"),
         Map.entry(116, "DET"), Map.entry(117, "HOU"), Map.entry(118, "KC"), Map.entry(119, "LAD"),

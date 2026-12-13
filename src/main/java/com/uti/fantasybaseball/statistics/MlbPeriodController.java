@@ -9,9 +9,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class MlbPeriodController {
     private final MlbPeriodLeaders statistics;
+    private final MlbLivePeriodLeaders live;
 
-    MlbPeriodController(MlbPeriodLeaders statistics) {
+    MlbPeriodController(MlbPeriodLeaders statistics, MlbLivePeriodLeaders live) {
         this.statistics = statistics;
+        this.live = live;
     }
 
     @GetMapping("/api/v1/fantasy-periods")
@@ -21,7 +23,8 @@ class MlbPeriodController {
 
     @GetMapping("/api/v1/fantasy-period-leaders")
     MlbPeriodLeaders.Response leaders(@RequestParam @Min(2023) @Max(2100) int season,
-                                      @RequestParam @Min(1) @Max(60) int period) {
-        return statistics.leaders(season, period);
+                                      @RequestParam @Min(1) @Max(60) int period,
+                                      @RequestParam(defaultValue = "false") boolean onDemand) {
+        return live.read(season, period, onDemand);
     }
 }
