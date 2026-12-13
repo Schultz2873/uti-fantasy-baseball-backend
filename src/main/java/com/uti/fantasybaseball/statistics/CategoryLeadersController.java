@@ -12,17 +12,18 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 class CategoryLeadersController {
-    private final CategoryLeaders leaders;
+    private final CategoryLeadersOnDemand leaders;
 
-    CategoryLeadersController(CategoryLeaders leaders) {
+    CategoryLeadersController(CategoryLeadersOnDemand leaders) {
         this.leaders = leaders;
     }
 
     @GetMapping("/api/v1/category-leaders")
-    CategoryLeaders.Response leaders(@RequestParam @Min(2023) @Max(9999) int season) {
+    CategoryLeaders.Response leaders(@RequestParam @Min(2023) @Max(9999) int season,
+                                     @RequestParam(defaultValue = "false") boolean onDemand) {
         if (season > Year.now(ZoneOffset.UTC).getValue()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid MLB season");
         }
-        return leaders.read(season);
+        return leaders.read(season, onDemand);
     }
 }

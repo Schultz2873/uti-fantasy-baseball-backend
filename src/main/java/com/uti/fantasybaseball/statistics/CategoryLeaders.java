@@ -5,6 +5,7 @@ import java.time.OffsetDateTime;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -51,7 +52,7 @@ class CategoryLeaders {
         WHERE r.standing = 1
         ORDER BY r.label, r.source_order, p.mlb_id
         """;
-    private static final List<String> LABELS = List.of("R", "HR", "RBI", "K", "ERA", "SV+H", "NSB",
+    static final List<String> LABELS = List.of("R", "HR", "RBI", "K", "ERA", "SV+H", "NSB",
         "AVG", "TB", "BB", "WHIP", "BAA");
     private final JdbcClient jdbc;
 
@@ -82,15 +83,37 @@ class CategoryLeaders {
             """).query(Roster.class).optional().orElse(null);
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Response withOwners(int season, Observation observation, List<Winner> winners, Freshness freshness) {
+        var roster = currentRoster();
+        if (roster == null) return new Response(season, observation, null, cards(winners), freshness);
+        var owners = jdbc.sql("""
+            SELECT p.mlb_id, a.role, t.display_name
+            FROM roster_entry e JOIN player_asset a ON a.id = e.asset_id
+            JOIN player p ON p.id = a.player_id JOIN season_team t ON t.id = e.season_team_id
+            WHERE e.snapshot_id = ? AND p.mlb_id IS NOT NULL
+            """).param(roster.id()).query((rs, index) -> new Owner(
+                rs.getLong("mlb_id"), rs.getString("role"), rs.getString("display_name"))).list();
+        var byAsset = new java.util.HashMap<OwnerKey, String>();
+        owners.forEach(owner -> byAsset.put(new OwnerKey(owner.id(), owner.role()), owner.name()));
+        var owned = winners.stream().map(winner -> new Winner(winner.label(), winner.value(), winner.id(),
+            winner.name(), winner.mlbClubId(), winner.mlbClubName(), winner.mlbClubAbbreviation(),
+            byAsset.get(new OwnerKey(winner.id(), isPitching(winner.label()) ? "PITCHER" : "HITTER")))).toList();
+        return new Response(season, observation, roster, cards(owned), freshness);
+    }
+
+    private static boolean isPitching(String label) {
+        return switch (label) {
+            case "K", "ERA", "SV+H", "WHIP", "BAA" -> true;
+            default -> false;
+        };
+    }
+
     static List<Leader> cards(List<Winner> winners) {
         return LABELS.stream().map(label -> {
             var entries = winners.stream().filter(winner -> winner.label().equals(label)).toList();
-            boolean pitching = switch (label) {
-                case "K", "ERA", "SV+H", "WHIP", "BAA" -> true;
-                default -> false;
-            };
             Object value = entries.isEmpty() ? "N/A" : format(label, entries.getFirst().value());
-            return new Leader(label, pitching ? "pitching" : "hitting", value, entries.stream().map(Winner::player).toList());
+            return new Leader(label, isPitching(label) ? "pitching" : "hitting", value, entries.stream().map(Winner::player).toList());
         }).toList();
     }
 
@@ -107,7 +130,15 @@ class CategoryLeaders {
     public record Roster(UUID id, int season, LocalDate observedOn) {}
     public record LeaderPlayer(long id, String name, int mlbClubId, String mlbClubName, String mlbClubAbbreviation, String owner) {}
     public record Leader(String label, String group, Object value, List<LeaderPlayer> players) {}
-    public record Response(int season, Observation observation, Roster roster, List<Leader> leaders) {}
+    public record Freshness(String mode, OffsetDateTime checkedAt, boolean stale) {}
+    public record Response(int season, Observation observation, Roster roster, List<Leader> leaders,
+                           @JsonInclude(JsonInclude.Include.NON_NULL) Freshness freshness) {
+        Response(int season, Observation observation, Roster roster, List<Leader> leaders) {
+            this(season, observation, roster, leaders, null);
+        }
+    }
+    private record OwnerKey(long id, String role) {}
+    private record Owner(long id, String role, String name) {}
 
     record Winner(String label, int value, long id, String name,
                           int mlbClubId, String mlbClubName, String mlbClubAbbreviation, String owner) {

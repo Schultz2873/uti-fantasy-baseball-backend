@@ -166,4 +166,8 @@ See [PHASE-6C-PLAN.md](PHASE-6C-PLAN.md) for the category contract, V4 backfill,
 
 ## Phase 6D · Fantasy-week MLB leaders
 
-V5 is live, both weekly API routes are enabled in Railway, Fantrax synchronization is restored, and the post-V5 backup was restoration-tested. The production audit matched all 288 weekly cards and 812 leader entries for the 24 verified 2026 periods. Current role-specific ownership matched the December 13, 2026 snapshot. The 26 provisional 2027 periods have no game totals. Angular production configuration is enabled locally and awaits publication. The 2023–2025 seasons remain Full Season only, and 2022 remains standings-only. See [PHASE-6D-PLAN.md](PHASE-6D-PLAN.md) for the audit, rollout and remaining refresh work.
+Phase 6D is published. V5 and both weekly API routes are live in Railway, Fantrax synchronization is restored, and the post-V5 backup was restoration-tested. The production audit matched all 288 weekly cards and 812 leader entries for the 24 verified 2026 periods. Current role-specific ownership matched the December 13, 2026 snapshot. GitHub Pages serves the final desktop and mobile MLB Leaders layouts. The 26 provisional 2027 periods have no game totals, 2023–2025 remain Full Season only, and 2022 remains standings-only. See [PHASE-6D-PLAN.md](PHASE-6D-PLAN.md) for the audit and rollout.
+
+## Phase 6E · Automatic MLB statistics synchronization
+
+Phase 6E adopts a hybrid design. An independent Railway cron worker will maintain finalized observations, scoring periods, game facts and weekly leaders. Spring Boot has a locally implemented, default-off current-season read-through pilot with a five-minute cache and role-specific ownership. The provisional fantasy-week overlay is a separate gated stage. See [PHASE-6E-PLAN.md](PHASE-6E-PLAN.md) for verification, cost estimates, the proposed V6 worker migration, and rollout gates.
