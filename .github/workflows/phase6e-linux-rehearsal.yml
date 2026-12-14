@@ -1,0 +1,22 @@
+name: Phase 6E Linux container rehearsal
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'phase6e-linux-rehearsal/run-*'
+
+permissions:
+  contents: read
+
+jobs:
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Run isolated Linux rehearsal
+        run: bash scripts/rehearsal/linux.sh
