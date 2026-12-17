@@ -35,11 +35,14 @@ function parseTime(value) {
 }
 
 export async function scoringPeriods(season, leagueId, load = request) {
+  const apiKey = process.env.FANTRAX_API_KEY?.trim();
+  if (!apiKey) throw Error('FANTRAX_API_KEY is required for Fantrax schedules');
   const response = await load(new URL(`https://www.fantrax.com/fxea/general/getLeagueInfo?leagueId=${leagueId}`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ leagueId, excludePlayerInfo: true }),
-  });
+    redirect: 'error',
+    body: JSON.stringify({ leagueId, excludePlayerInfo: true, apiKey }),
+  }).catch(() => { throw Error("Fantrax schedule request failed"); });
   if (Number(response.seasonYear) !== season || !response.scoringPeriods?.length || !response.playoffs) {
     throw Error('Unexpected Fantrax league schedule');
   }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { scoringPeriods } from './export-mlb-fantasy-periods.mjs';
 import { collectDelta, planGameFetches } from './collect-mlb-sync.mjs';
 
 const game = (gamePk, officialDate, startsAt = `${officialDate}T20:00:00Z`, status = 'Final') =>
@@ -24,7 +25,23 @@ test('fails closed on an omitted or moved published game', () => {
   assert.throws(() => planGameFetches([game(1, '2026-04-02')], [published], '2026-04-10', 2, 2), /requires review/);
 });
 
+test('schedule credentials stay in the POST body and failures are sanitized', async () => {
+  delete process.env.FANTRAX_API_KEY;
+  await assert.rejects(scoringPeriods(2027, 'league', async () => assert.fail()), /FANTRAX_API_KEY/);
+  process.env.FANTRAX_API_KEY = 'fixture-only';
+  let sent;
+  await assert.rejects(scoringPeriods(2027, 'league', async (url, options) => {
+    sent = { url, options };
+    throw Error(options.body);
+  }), { message: 'Fantrax schedule request failed' });
+  assert.equal(sent.url.search, '?leagueId=league');
+  assert.equal(sent.options.method, 'POST');
+  assert.equal(sent.options.redirect, 'error');
+  assert.equal(JSON.parse(sent.options.body).apiKey, 'fixture-only');
+});
+
 test('preseason exports schedule only and rejects a truncated schedule or opening box score', async () => {
+  process.env.FANTRAX_API_KEY = 'fixture-only';
   const state = { season: 2027, leagueId: 'fixture', today: '2027-04-01', lookbackDays: 2,
     reconcileLimit: 0, budget: 10, periods: [], games: [] };
   const boundary = index => Date.parse('2027-04-01T00:00:00Z') + index * 7 * 86400000;
