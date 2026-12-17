@@ -134,6 +134,7 @@ The worker cost allowance above remains provisional. At 60 active-season ticks, 
 | `RAILWAY_DOCKERFILE_PATH` | Set to `Dockerfile.mlb-sync` on the independent service only. |
 | `MLB_SYNC_MODE` | The container runs `--dry-run` by default. Switch to `--apply` only for the supervised activation. |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | Use the private PostgreSQL connection and an MLB writer credential. The role needs Flyway history read access, MLB table write access, and existing-player read and upsert access. Keep Flyway and roster writes with their existing roles. |
+| `FANTRAX_API_KEY` | Runtime secret for the MLB schedule request. Keep out of build arguments. |
 | `MLB_SYNC_EXPORTER_REF` | Docker build argument with a pinned 40-character ref. The image records it in receipts. |
 | `MLB_SYNC_CADENCE`, `MLB_SYNC_TRIGGER` | `auto` checks March–October ticks and only Wednesday in other months. `weekly` restricts checks to Wednesday. `always` allows a supervised one-off run. `off` skips every run. Set the receipt trigger to `cron` on the scheduled service. |
 | `MLB_SYNC_SEASON`, `MLB_SYNC_SCHEDULE_ONLY` | Season defaults to the previous MLB year in January–February and the calendar year otherwise. Only the reviewed 2026 and 2027 Fantrax league mappings are enabled. Select the upcoming year to refresh its provisional schedule without querying MLB. Set `MLB_SYNC_SCHEDULE_ONLY=1` to do this explicitly for a season with no game facts. |
@@ -205,15 +206,16 @@ The 585-game reconciliation dry run plus one new game and season collection peak
 Use an isolated Linux x86-64 Docker host or an ephemeral GitHub-hosted Ubuntu runner with no Railway credentials. Build from the backend checkpoint. Use reviewed replay fixtures on a hosted runner. Keep the full database backup on an approved private Linux host if a restore is needed for image-level verification. Use a disposable PostgreSQL 18.7 instance on a private Docker network, with no published database port or connection to Railway. Apply V6 through the API/migration-owner container and launch the worker with its own role. Record image IDs, confirm the running user is UID/GID 10001, exercise writes to the container's temporary directory and verify API health and one-shot worker exit. [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
 ```bash
-docker build --platform linux/amd64 -f Dockerfile -t uti-api:90d672b .
+git switch --detach 229836aceebc43cf65273933a09a38f0bab6aac1
+docker build --platform linux/amd64 -f Dockerfile -t uti-api:229836a .
 docker build --platform linux/amd64 -f Dockerfile.mlb-sync \
   --build-arg MLB_SYNC_EXPORTER_REF=ea991a6590cccac9dc327ba01034d8eab799318c \
-  -t uti-mlb-sync:90d672b .
+  -t uti-mlb-sync:229836a .
 git worktree add --detach ../uti-v5-worker-rehearsal 46e89bc78fc0ed818299383a1f23394ee384d1c2
 docker build --platform linux/amd64 -f ../uti-v5-worker-rehearsal/Dockerfile.sync \
-  --build-arg FANTRAX_EXPORTER_REF=61747fb2bc92b90446b3cea8b35b3421a3c5da0f \
+  --build-arg FANTRAX_EXPORTER_REF=12781d1f07dc17fa4f77d6be8b8bef405ad3f237 \
   -t uti-fantrax-sync:v5-rehearsal ../uti-v5-worker-rehearsal
-docker run --rm --entrypoint /bin/sh uti-mlb-sync:90d672b -c \
+docker run --rm --entrypoint /bin/sh uti-mlb-sync:229836a -c \
   'test "$(id -u):$(id -g)" = 10001:10001 && node --version && test -w /tmp'
 ```
 
@@ -221,16 +223,16 @@ On that host, first use environment files containing only the private Docker reh
 
 ```bash
 docker run --rm -d --name uti-release-api --network uti-release-lab \
-  --env-file api-rehearsal.env -p 127.0.0.1:18080:8080 uti-api:90d672b
+  --env-file api-rehearsal.env -p 127.0.0.1:18080:8080 uti-api:229836a
 curl --fail http://127.0.0.1:18080/actuator/health
-docker run --rm --network uti-release-lab --env-file worker-rehearsal.env uti-mlb-sync:90d672b
+docker run --rm --network uti-release-lab -e FANTRAX_API_KEY --env-file worker-rehearsal.env uti-mlb-sync:229836a
 ```
 
 ### Phase 6E.5 production deployment runbook
 
 **Hold deployment.** On December 16 the production V5 Fantrax cron reported Crashed with “Fantrax getPlayerIds returned an API error”. Resolve this separately before V6. Require a fresh successful scheduled receipt, check the observation time and compare owners with the last good snapshot. The local fixture proved schema compatibility only. Obtain release approval and repeat the preflight below before any production change.
 
-The API and MLB worker release revision is `90d672b75dc6e0be424681691d31e38477764704` in Schultz2873/uti-fantasy-baseball-backend. The following checkpoint changes documentation only. Select that exact source commit manually for each service, verify the SHA in deployment metadata and keep automatic deploys off. Keep the frontend on its existing release.
+The prior 90d672b candidate lacks Fantrax authentication. After [V5 production recovery](FANTRAX-SYNC.md), repeat Linux preflight for candidate `229836aceebc43cf65273933a09a38f0bab6aac1` and obtain separate approval. Keep automatic deploys disabled. Require live FANTRAX schedule provenance with 24 periods for 2026 and 26 for 2027. Stored fallback cannot verify authentication.
 
 The Docker build ran 16 tests. A separate offline Linux Maven clean verify passed all 20 with no skips on December 16. PHASE1_TEST_DB_URL, PHASE1_TEST_DB_USER and PHASE1_TEST_DB_PASSWORD selected disposable PostgreSQL 18.7 for DatabaseFoundationTest.migrationImportQueriesAndHttpContract and MlbStatisticsIntegrationTest.importsCorrectsAndReadsWithoutChangingFantasyIdentity and rejectsDuplicateAndMalformedSourceRows. PHASE6E3_REPLAY_DIR supplied the three archived game responses to MlbLivePeriodTest.replaysOfficialYankeesGiantsTimecodes. The fourth check is a replay test. None of these inputs belong in the production build.
 
@@ -283,8 +285,8 @@ Stop on any mismatch. Compare the live counts with the fresh dump. The historica
 | Service | Configuration for an approved offseason rollout |
 | --- | --- |
 | `uti-fantasy-baseball-backend` | Root `Dockerfile`. Deploy exact reviewed SHA manually with automatic deploy disabled. Set `SPRING_PROFILES_ACTIVE=production`, retain the existing private `DB_URL`, `DB_USER`, `DB_PASSWORD` and `PUBLIC_FRONTEND_ORIGIN=https://utifantasybaseball.com`. Keep all three published API flags at `true`. Set `MLB_ON_DEMAND_CATEGORY_LEADERS_ENABLED=false` and `MLB_LIVE_PERIOD_LEADERS_ENABLED=false`. |
-| `fantrax-roster-sync` | Retain the deployed V5 image, `RAILWAY_DOCKERFILE_PATH=Dockerfile.sync`, the verified exporter pin and `ROSTER_SYNC_MODE=--apply`. Retain its private variables and `45 13 * * *` UTC schedule. Stage the API migration away from this cron window. |
-| `mlb-statistics-sync` | Backend repository root, `RAILWAY_DOCKERFILE_PATH=Dockerfile.mlb-sync`, `MLB_SYNC_EXPORTER_REF=ea991a6590cccac9dc327ba01034d8eab799318c`, `SPRING_PROFILES_ACTIVE=production`, private `DB_URL=jdbc:postgresql://<private-postgres>:5432/<database>?sslmode=require`, `DB_USER=uti_mlb_sync` and its own secret `DB_PASSWORD`. One replica, restart policy Never, no domain, no HTTP health check and the default entrypoint. Start without cron in `MLB_SYNC_MODE=--dry-run`. |
+| `fantrax-roster-sync` | Retain the recovered V5 image and runtime `FANTRAX_API_KEY`, `RAILWAY_DOCKERFILE_PATH=Dockerfile.sync`, `FANTRAX_EXPORTER_REF=12781d1f07dc17fa4f77d6be8b8bef405ad3f237` and `ROSTER_SYNC_MODE=--apply`. Retain its private variables and `45 13 * * *` UTC schedule. Stage the API migration away from this cron window. |
+| `mlb-statistics-sync` | Backend repository root, runtime secret `FANTRAX_API_KEY`, `RAILWAY_DOCKERFILE_PATH=Dockerfile.mlb-sync`, `MLB_SYNC_EXPORTER_REF=ea991a6590cccac9dc327ba01034d8eab799318c`, `SPRING_PROFILES_ACTIVE=production`, private `DB_URL=jdbc:postgresql://<private-postgres>:5432/<database>?sslmode=require`, `DB_USER=uti_mlb_sync` and its own secret `DB_PASSWORD`. One replica, restart policy Never, no domain, no HTTP health check and the default entrypoint. Start without cron in `MLB_SYNC_MODE=--dry-run`. |
 
 Set PUBLIC_PLAYER_STATS_ENABLED, PUBLIC_CATEGORY_LEADERS_ENABLED and PUBLIC_FANTASY_PERIOD_LEADERS_ENABLED to true. Retain the API health check /actuator/health with 300 seconds timeout. Wait for Flyway and Hibernate validation. Run these checks before creating the worker or resuming writers.
 

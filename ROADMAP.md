@@ -1,5 +1,9 @@
 # UTI Fantasy Baseball backend implementation roadmap
 
+## December 16, 2026 - Fantrax recovery pending production verification
+
+Keep Phase 6E.5 on hold. The authenticated frontend exporter `12781d1f07dc17fa4f77d6be8b8bef405ad3f237` passed the V5 worker rehearsal at `46e89bc78fc0ed818299383a1f23394ee384d1c2`. See [the recovery procedure](FANTRAX-SYNC.md). The separate MLB schedule fix `229836aceebc43cf65273933a09a38f0bab6aac1` requires a fresh Linux rehearsal and release approval after roster recovery. Never build the V5 recovery worker from master.
+
 **Status** — Phase 2A approved and the 2027 roster snapshot validated locally. Phase 2B connects the local Angular Team lineup to the versioned read API. GitHub Pages builds use the static snapshot. Phase 3 prepares Railway production deployment before automated Fantrax synchronization.
 
 ## Workspace audit

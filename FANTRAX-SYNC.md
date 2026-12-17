@@ -1,5 +1,14 @@
 # Phase 4 Fantrax roster synchronization
 
+## V5 authentication recovery - production pending
+
+Use backend `46e89bc78fc0ed818299383a1f23394ee384d1c2` on `recovery/fantrax-v5` and `FANTRAX_EXPORTER_REF=12781d1f07dc17fa4f77d6be8b8bef405ad3f237`. The Linux amd64 build used Dockerfile.sync. All three exporter blobs matched Git and the JAR contained V1 through V5 only. On a disposable V5 restore, the default entrypoint rolled back dry run and applied one snapshot with 10 teams, 397 entries and zero unresolved assets.
+
+1. After approval, verify the recovery branch points exactly to the V5 commit and publish that branch if needed. Keep automatic deploys off. Work outside the daily window with no active run. Record the current snapshot, deployment and private backup.
+2. Change only fantrax-roster-sync. Stage the variables below in dry-run mode before switching the source branch. Rebuild from the recovery branch with the new pin. Verify the deployment source SHA and build pin. Never use master for this recovery.
+3. Keep the cron schedule configured for manual triggers. Count any execution triggered by settings changes. Run once per mode as described below. Verify exit 0, no missing IDs, no unresolved assets and unchanged snapshot and audit counts on dry run. Reconcile any changes against December 15 before authorizing apply.
+4. After apply verify one new observation and receipt, ownership, MLB IDs and role-specific assets. Verify the next scheduled run before reconsidering Phase 6E.5. On failure suspend scheduling, wait for exit and inspect the last committed receipt before any retry. Keep the API and schema unchanged.
+
 The Angular Team lineup continues reading the production roster API and retaining its static fallback. The frontend repository's scheduled GitHub workflow still publishes legacy JavaScript rosters, ratings and standings separately. PostgreSQL is updated by a short-lived Railway cron worker in the API's production environment.
 
 ## Architecture and cost
@@ -22,7 +31,8 @@ An authenticated GitHub Actions workflow could trigger the Railway job with a sc
 | `DB_URL` | Same private JDBC URL with `sslmode=require` as the API |
 | `DB_USER` | `uti_app` |
 | `DB_PASSWORD` | The `uti_app` secret |
-| `FANTRAX_SECRET_ID` | Optional for public Fantrax reads. Supply the restricted integration credential if Fantrax requires it. |
+| `FANTRAX_API_KEY` | Required runtime secret for the authenticated exporter. Rebuild with a reviewed exporter pin that sends the key in the POST body. |
+| `FANTRAX_SECRET_ID` | Optional additional integration credential for league requests. |
 | `ROSTER_SYNC_MODE` | `--dry-run` initially |
 
 4. Run the worker manually. In a linked Railway CLI project run `railway cron run --service fantrax-roster-sync --environment production` after configuring the service schedule. Start with `45 13 * * *` (13:45 UTC once daily). Confirm the first dry run passes and the current API observation remains current. A dry run imports within a transaction and rolls it back. It does not write an audit row.
