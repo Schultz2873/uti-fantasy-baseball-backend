@@ -1,5 +1,11 @@
 # UTI Fantasy Baseball backend implementation roadmap
 
+## Phase 6F - Database-powered Trade Analyzer (planning only)
+
+See the [Phase 6F plan](PHASE-6F-PLAN.md). Use V5 roster snapshots, role-specific fantasy assets and stored MLB observations. Propose a bounded read-only history GET for two teams with snapshot validation, batched season totals and revision-aware caching. Keep hypothetical swaps and arithmetic local. No new schema or provider access is needed for the first release. Compare 2023-2026 across the 12 published categories using pooled denominators. Keep historical results separate from future projections, dynasty estimates and optional Spring AI commentary.
+
+Phase 6E.5 remains on hold. This design is independent of its pinned runtime and release gates.
+
 ## Phase 6E.5 candidate - December 17, 2026 UTC
 
 Hold release pending a successful automatic V5 Fantrax run, live 2026 schedule verification after provider throttling, a fresh restore-verified backup and explicit approval. The supervised production apply passed. Retain V5 worker `46e89bc78fc0ed818299383a1f23394ee384d1c2`, roster exporter `12781d1f07dc17fa4f77d6be8b8bef405ad3f237`, runtime `FANTRAX_API_KEY`, `--apply` and `45 13 * * *` UTC. Keep roster and weekly season mappings separate.
