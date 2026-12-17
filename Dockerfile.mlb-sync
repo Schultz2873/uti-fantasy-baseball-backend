@@ -24,6 +24,7 @@ COPY --from=exporter /usr/local/bin/node /usr/local/bin/node
 COPY --chmod=0644 --from=exporter /exporter/* /app/exporter/
 COPY --chmod=0644 scripts/collect-mlb-season.mjs scripts/collect-mlb-sync.mjs scripts/export-mlb-fantasy-periods.mjs /app/scripts/
 COPY --chmod=0755 scripts/run-mlb-sync.sh /app/run-mlb-sync.sh
+RUN chmod 0755 /app /app/scripts /app/exporter
 USER 10001:10001
 RUN node --version && node --check scripts/collect-mlb-sync.mjs && node --check scripts/collect-mlb-season.mjs \
     && test -r "$MLB_SYNC_SEASON_EXPORTER" && test -r /app/exporter/player-stat-model.mjs && test -r /app/app.jar \
