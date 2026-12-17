@@ -41,10 +41,14 @@ const split = (team,group) => ({team,player:person(900000+(team.id-101)+(group==
   stat:group==='pitching'?pitchers:hitters});
 const groupRows = (group, rows, type='season') => ({group:{displayName:group},type:{displayName:type},totalSplits:rows.length,splits:rows});
 const answer = value => Response.json(value);
-global.fetch = async input => {
+global.fetch = async (input, options) => {
   const url = new URL(input);
   const name=url.pathname.split('/').at(-1);
   if(url.hostname==='www.fantrax.com') {
+    assert.equal(options.method, 'POST');
+    assert.equal(options.redirect, 'error');
+    assert.ok(!url.searchParams.has('apiKey'));
+    assert.ok(JSON.parse(options.body).apiKey === 'synthetic-only');
     const sources={getTeamRosters:{rosters},getLeagueInfo:{teamInfo,seasonYear:season,scoringPeriods:windows,playoffs:{used:true,firstPlayoffPeriod:22}},getPlayerIds:catalog};
     assert.ok(Object.hasOwn(sources,name),'Unexpected Fantrax fixture request');
     return answer(sources[name]);

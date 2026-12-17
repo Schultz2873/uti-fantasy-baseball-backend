@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 cd "$(git rev-parse --show-toplevel)"
 v5=46e89bc78fc0ed818299383a1f23394ee384d1c2
-fantrax_ref=61747fb2bc92b90446b3cea8b35b3421a3c5da0f
+fantrax_ref=12781d1f07dc17fa4f77d6be8b8bef405ad3f237
 mlb_ref=ea991a6590cccac9dc327ba01034d8eab799318c
 fixture="$PWD/scripts/rehearsal/upstream.cjs"
 work=$(mktemp -d)
@@ -45,7 +45,7 @@ writer=(-e DB_USER=fixture_mlb -e DB_PASSWORD=mlb-fixture-only)
 [[ $(sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('fixture_owner','fixture_mlb') AND NOT rolsuper") == 2 ]]
 node "$fixture" "$work/manifest.json"
 chmod 644 "$work/manifest.json"
-mount_fixture=(--mount "type=bind,src=$fixture,dst=/fixtures/upstream.cjs,readonly" -e NODE_OPTIONS=--require=/fixtures/upstream.cjs)
+mount_fixture=(-e FANTRAX_API_KEY=synthetic-only --mount "type=bind,src=$fixture,dst=/fixtures/upstream.cjs,readonly" -e NODE_OPTIONS=--require=/fixtures/upstream.cjs)
 fantrax() {
   docker run --rm "${common[@]}" "${owner[@]}" "${mount_fixture[@]}" \
     --mount "type=bind,src=$work/manifest.json,dst=/app/manifest.json,readonly" \
@@ -144,7 +144,7 @@ worker() {
     peak=$(sed -n 's/^memory_peak_bytes=//p' "$work/worker.log")
     [[ "$peak" =~ ^[0-9]+$ && "$peak" -gt 0 && "$peak" -lt 1073741824 ]]
     printf '\n- Combined worker cgroup peak: **%s bytes** (1 GiB enforced, swap disabled).\n' "$peak" | tee -a "$GITHUB_STEP_SUMMARY"
-    jq -e '.weeksMetrics.mlbRequests >= 587 and .seasonMetrics.mlbRequests == 33' <<< "$receipt" >/dev/null
+    jq -e '.weeksMetrics.scheduleSource == "FANTRAX" and .weeksMetrics.fantraxRequests == 1 and .weeksMetrics.mlbRequests >= 587 and .seasonMetrics.mlbRequests == 33' <<< "$receipt" >/dev/null
   fi
   printf -- '- MLB worker %s / %s: %s (exit %s)\n' "$mode" "$stage" "$status" "$result" | tee -a "$GITHUB_STEP_SUMMARY"
 }

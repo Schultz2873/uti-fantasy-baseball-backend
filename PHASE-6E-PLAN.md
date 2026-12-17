@@ -1,5 +1,28 @@
 # Phase 6E · Automatic MLB statistics synchronization
 
+## Phase 6E.5 release candidate - December 17, 2026 UTC
+
+**Hold production deployment.** The supervised roster import passed on V5. Verify the next automatic authenticated run at 13:45 UTC, including the receipt, ownership and public API. The 2026 MLB rehearsal used a stored schedule after a provider request-limit warning. Repeat the local 2026 dry run after the limit clears and require `weeksMetrics.scheduleSource=FANTRAX`, 24 periods and successful weekly and season results. Stop on fallback, skipped work or partial output. Obtain separate release approval and a fresh restore-verified backup after the latest roster writes.
+
+Use backend `2d4d0c81b97b444fd6c2ecd646ba0104ddec5d1c` for both the API and MLB worker. It includes the schedule authentication fix from `229836aceebc43cf65273933a09a38f0bab6aac1`. The later documentation commit changed no runtime code. Keep the V5 roster worker on `46e89bc78fc0ed818299383a1f23394ee384d1c2` with exporter `12781d1f07dc17fa4f77d6be8b8bef405ad3f237`. The two worker pins serve different purposes. The MLB season exporter remains `ea991a6590cccac9dc327ba01034d8eab799318c`. Its two bundled files matched the pinned Git blobs. It reads MLB Stats API data. The backend schedule collector sends the runtime key to Fantrax in the POST body, rejects redirects and sanitizes errors. No account secret was needed. Keep the key off the API, frontend build, image layers and command line. Inject it by name at runtime. Restrict Docker daemon access and avoid dumping container environment or request bodies.
+
+### Shared Fantrax allowance review
+
+The MLB worker requests the league schedule on every eligible execution, even with stored periods. A valid HTTP 200 JSON warning fails schedule validation after the request returns. With a usable checkpoint this yields STORED, potentially with exit 0. A missing checkpoint fails the weekly component. The retry loop handles HTTP 408, 429, 5xx and transient transport or parsing failures with up to four total attempts. A Retry-After above 60 seconds stops the loop. Shorter delays use the larger of the provider delay and linear backoff, with jitter. Offline mocked responses confirmed one attempt for a 200 warning, four for 429 without a retry header and one for 429 with Retry-After of 120 seconds.
+
+There is no persistent cooldown across jobs. Twice-daily MLB runs could make eight schedule attempts per day under repeated unhinted 429 responses. The daily Railway roster export starts three concurrent calls without automatic retries. If enabled on the same credential, the static roster workflow adds two daily calls. Each weekly results import can make 26 calls for a completed 24-period season (league, matchups, standings), including on the correction pass. These are request counts, not a verified quota or proof of how rejected requests are charged.
+
+Keep restart policy Never. Inspect weeksMetrics.fantraxRequests and scheduleSource on every commissioning run. On repeated throttling, stop manual retries and hold MLB scheduling, preserve the daily roster window and coordinate other users of the key. Honor provider reset guidance before one supervised retry. For future hardening, persist a shared cooldown for both 429 and recognized 200 throttle warnings and refresh completed historical schedules less often. No production retry behavior changed in this checkpoint.
+
+### Local candidate evidence
+
+- Linux amd64 API image ID `sha256:5ee9c28be4c1939e92f0ae3da857d7f59ac7eb3fe8b2db932263a1775ce9ae76` and MLB image ID `sha256:5987a9805e74023d27fd545afb30927ac832658cbcfd0e748066760e24f67a36` ran as 10001:10001. These identify local builds. Record Railway deployment IDs and build metadata separately.
+- The December 16 pre-recovery dump (SHA-256 `5257cccfc73084c17b1e8cebe817244cb8a2abca1aea77a3a89074b90bef916f`) matched all 25 public table fingerprints on PostgreSQL 18.7. V6 preserved all 24 application tables and the complete original five Flyway rows. V1-V6 checksums in order were `-1464250745, 872281032, -275925447, 631627511, -453162280, 763834129`. Both new tables started empty.
+- The restricted MLB role had no elevated role flags or roster writes. A 2026 dry run checked 585 games using 587 period requests and 33 season requests. It returned UNCHANGED with 2,339 games, 751 batting and 868 pitching rows. The authenticated request hit a provider limit and fell back to STORED. The default-entrypoint 2026 commissioning retry with a two-game limit also returned STORED, UNCHANGED and exit 0. No retry interval was supplied. The 2027 dry run fetched all 26 periods directly from FANTRAX and correctly deferred preseason totals. All three left all fingerprints unchanged. The full 2026 cgroup peak was 688,549,888 bytes (656.7 MiB) with 1 GiB enforced and swap disabled. Retain 1 GiB for commissioning and monitor real peak, OOM events and duration.
+- Authenticated V5 roster dry run rolled back on V6. Local apply added one snapshot, ten team rows, 397 entries and one successful receipt with zero unresolved identities. Only those four tables changed. The newer-schema warning was expected. Before and after apply the local API returned health UP, league, season, ten team rosters, player batting and pitching, 24 historical weeks and both 12-category leaderboards with no live freshness. CORS passed, private actuator returned 404 and POST returned 405. Rebuilding the V5 API at 46e89bc and starting it on the same V6 database reproduced these checks without changing any database fingerprint.
+- Passed 20 Maven tests including integration and archived replay, five collector tests, 97 frontend tests, script type checking and the production build of 11 Angular pages plus the static archive. No production connection was used for this rehearsal.
+- A separate synthetic Linux run with dummy authentication passed import, unchanged replay, correction, a deliberate partial failure (exit 1) and recovery. Git Bash used the built images, Windows bind paths and equivalent Node assertions for jq. The fixture harness now pins the recovered roster exporter and checks POST authentication.
+
 Status as of December 13, 2026. Phase 6D is published on GitHub Pages and the V5 weekly and season APIs are live. Phase 6E adopts a hybrid model. A scheduled worker keeps finalized data durable and up to date even with no website traffic. Independently gated, on-demand Spring Boot reads provide more recent current-season and Fantasy Week results when MLB is available. Deployment, schema changes and scheduling require a separate approval.
 
 ## On-demand current-season leaders · Phase 6E.2
@@ -206,39 +229,43 @@ The 585-game reconciliation dry run plus one new game and season collection peak
 Use an isolated Linux x86-64 Docker host or an ephemeral GitHub-hosted Ubuntu runner with no Railway credentials. Build from the backend checkpoint. Use reviewed replay fixtures on a hosted runner. Keep the full database backup on an approved private Linux host if a restore is needed for image-level verification. Use a disposable PostgreSQL 18.7 instance on a private Docker network, with no published database port or connection to Railway. Apply V6 through the API/migration-owner container and launch the worker with its own role. Record image IDs, confirm the running user is UID/GID 10001, exercise writes to the container's temporary directory and verify API health and one-shot worker exit. [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
 ```bash
-git switch --detach 229836aceebc43cf65273933a09a38f0bab6aac1
-docker build --platform linux/amd64 -f Dockerfile -t uti-api:229836a .
+git switch --detach 2d4d0c81b97b444fd6c2ecd646ba0104ddec5d1c
+docker build --platform linux/amd64 -f Dockerfile -t uti-api:2d4d0c8 .
 docker build --platform linux/amd64 -f Dockerfile.mlb-sync \
   --build-arg MLB_SYNC_EXPORTER_REF=ea991a6590cccac9dc327ba01034d8eab799318c \
-  -t uti-mlb-sync:229836a .
+  -t uti-mlb-sync:2d4d0c8 .
 git worktree add --detach ../uti-v5-worker-rehearsal 46e89bc78fc0ed818299383a1f23394ee384d1c2
 docker build --platform linux/amd64 -f ../uti-v5-worker-rehearsal/Dockerfile.sync \
   --build-arg FANTRAX_EXPORTER_REF=12781d1f07dc17fa4f77d6be8b8bef405ad3f237 \
   -t uti-fantrax-sync:v5-rehearsal ../uti-v5-worker-rehearsal
-docker run --rm --entrypoint /bin/sh uti-mlb-sync:229836a -c \
+docker run --rm --entrypoint /bin/sh uti-mlb-sync:2d4d0c8 -c \
   'test "$(id -u):$(id -g)" = 10001:10001 && node --version && test -w /tmp'
 ```
 
-On that host, first use environment files containing only the private Docker rehearsal database URL and rehearsal credentials. Set the worker's schedule or fixture options separately. With the isolated PostgreSQL already on network `uti-release-lab`, run the API and one-shot MLB dry run as follows. The API env file contains all three existing public flags set to true and both new flags false. The worker env file uses `MLB_SYNC_CADENCE=always`, `MLB_SYNC_MODE=--dry-run` and `MLB_SYNC_RECONCILE_LIMIT=2` for the initial check.
+On that host, first use environment files containing only the private Docker rehearsal database URL and rehearsal credentials. Set the worker's schedule or fixture options separately. With the isolated PostgreSQL already on network `uti-release-lab`, run the API and one-shot MLB dry run as follows. The API env file contains all three existing public flags set to true and both new flags false. Give only the worker outbound provider access. Keep PostgreSQL on the internal network. Wait for API health, verify migration checksums and use the restricted local role from step 3 before launching the worker. For the 2026 retry use `MLB_SYNC_CADENCE=always`, `MLB_SYNC_TRIGGER=manual`, `MLB_SYNC_SEASON=2026`, `MLB_SYNC_MODE=--dry-run`, `MLB_SYNC_FORCE_RECONCILE=1` and `MLB_SYNC_RECONCILE_LIMIT=2` in the worker env file. Keep the runtime key in the calling environment only. Run the worker block once after provider access resumes. Require FANTRAX, 24 periods, a complete season component and identical before/after fingerprints. For the full sweep change only the limit to 585.
 
 ```bash
 docker run --rm -d --name uti-release-api --network uti-release-lab \
-  --env-file api-rehearsal.env -p 127.0.0.1:18080:8080 uti-api:229836a
+  --env-file api-rehearsal.env -p 127.0.0.1:18080:8080 uti-api:2d4d0c8
 curl --fail http://127.0.0.1:18080/actuator/health
-docker run --rm --network uti-release-lab -e FANTRAX_API_KEY --env-file worker-rehearsal.env uti-mlb-sync:229836a
+worker=$(docker create --log-driver none --memory=1g --memory-swap=1g --network uti-release-lab -e FANTRAX_API_KEY --env-file worker-rehearsal.env uti-mlb-sync:2d4d0c8)
+docker network connect bridge "$worker"
+docker start -a "$worker"
+docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}}' "$worker"
+docker rm "$worker"
 ```
 
 ### Phase 6E.5 production deployment runbook
 
-**Hold deployment.** On December 16 the production V5 Fantrax cron reported Crashed with “Fantrax getPlayerIds returned an API error”. Resolve this separately before V6. Require a fresh successful scheduled receipt, check the observation time and compare owners with the last good snapshot. The local fixture proved schema compatibility only. Obtain release approval and repeat the preflight below before any production change.
+**Hold deployment.** Complete the scheduled roster check and live 2026 schedule check at the top of this document. After approval, record a new V5 restore point covering every intervening roster write. Keep automatic deployments off for all services.
 
-The prior 90d672b candidate lacks Fantrax authentication. After [V5 production recovery](FANTRAX-SYNC.md), repeat Linux preflight for candidate `229836aceebc43cf65273933a09a38f0bab6aac1` and obtain separate approval. Keep automatic deploys disabled. Require live FANTRAX schedule provenance with 24 periods for 2026 and 26 for 2027. Stored fallback cannot verify authentication.
+Select backend `2d4d0c81b97b444fd6c2ecd646ba0104ddec5d1c` manually for both new builds. Verify each deployment source revision. Leave the Angular release unchanged. Keep the V5 roster worker pinned independently. Require `FANTRAX` schedule provenance with 24 historical and 26 upcoming periods in the local preflight.
 
-The Docker build ran 16 tests. A separate offline Linux Maven clean verify passed all 20 with no skips on December 16. PHASE1_TEST_DB_URL, PHASE1_TEST_DB_USER and PHASE1_TEST_DB_PASSWORD selected disposable PostgreSQL 18.7 for DatabaseFoundationTest.migrationImportQueriesAndHttpContract and MlbStatisticsIntegrationTest.importsCorrectsAndReadsWithoutChangingFantasyIdentity and rejectsDuplicateAndMalformedSourceRows. PHASE6E3_REPLAY_DIR supplied the three archived game responses to MlbLivePeriodTest.replaysOfficialYankeesGiantsTimecodes. The fourth check is a replay test. None of these inputs belong in the production build.
+The previous Docker build ran 16 tests. A separate offline Linux Maven clean verify passed all 20 with no skips on December 16. PHASE1_TEST_DB_URL, PHASE1_TEST_DB_USER and PHASE1_TEST_DB_PASSWORD selected disposable PostgreSQL 18.7 for DatabaseFoundationTest.migrationImportQueriesAndHttpContract and MlbStatisticsIntegrationTest.importsCorrectsAndReadsWithoutChangingFantasyIdentity and rejectsDuplicateAndMalformedSourceRows. PHASE6E3_REPLAY_DIR supplied the three archived game responses to MlbLivePeriodTest.replaysOfficialYankeesGiantsTimecodes. The fourth check is a replay test. None of these inputs belong in the production build.
 
 #### 1. Freeze writers and verify a fresh backup
 
-Record current deployment IDs, source revisions, flags, cron, last good receipts and image settings. Confirm no auto-deploy triggers and no active imports. Avoid the 13:45 UTC Fantrax run or pause its schedule under approval and wait for completion. Keep writes stopped through the migration comparison. Use a private operator shell with PostgreSQL 18 tools, protected libpq service definitions for production and a separate disposable PostgreSQL 18.7 host, and a protected password file. Define dbname, host, port, user and TLS settings in each service and unset conflicting PG environment overrides. The restore service must point to a new empty database owned by its non-superuser login. Check both targets before restoring. Keep the directory outside Git and persist an encrypted copy privately.
+Record current deployment IDs, source revisions, flags, cron, last good receipts and image settings. Confirm no auto-deploy triggers and no active imports. Avoid the 13:45 UTC Fantrax run or pause its schedule under approval and wait for completion. Keep writes stopped through the migration comparison. Use a private operator shell with PostgreSQL 18 tools, protected libpq service definitions for production and a separate disposable PostgreSQL 18.7 host, and a protected password file. Define dbname, host, port, user and TLS settings in each service and unset conflicting PG environment overrides. The restore service must point to a new empty database owned by its non-superuser login. Check both targets before restoring. The pre-recovery dump is historical evidence only. Keep the directory outside Git and persist an encrypted copy privately.
 
 Save this as baseline.sql in the protected directory. It hashes all pre-V6 public tables and checks V1–V5 separately.
 
@@ -286,7 +313,7 @@ Stop on any mismatch. Compare the live counts with the fresh dump. The historica
 | --- | --- |
 | `uti-fantasy-baseball-backend` | Root `Dockerfile`. Deploy exact reviewed SHA manually with automatic deploy disabled. Set `SPRING_PROFILES_ACTIVE=production`, retain the existing private `DB_URL`, `DB_USER`, `DB_PASSWORD` and `PUBLIC_FRONTEND_ORIGIN=https://utifantasybaseball.com`. Keep all three published API flags at `true`. Set `MLB_ON_DEMAND_CATEGORY_LEADERS_ENABLED=false` and `MLB_LIVE_PERIOD_LEADERS_ENABLED=false`. |
 | `fantrax-roster-sync` | Retain the recovered V5 image and runtime `FANTRAX_API_KEY`, `RAILWAY_DOCKERFILE_PATH=Dockerfile.sync`, `FANTRAX_EXPORTER_REF=12781d1f07dc17fa4f77d6be8b8bef405ad3f237` and `ROSTER_SYNC_MODE=--apply`. Retain its private variables and `45 13 * * *` UTC schedule. Stage the API migration away from this cron window. |
-| `mlb-statistics-sync` | Backend repository root, runtime secret `FANTRAX_API_KEY`, `RAILWAY_DOCKERFILE_PATH=Dockerfile.mlb-sync`, `MLB_SYNC_EXPORTER_REF=ea991a6590cccac9dc327ba01034d8eab799318c`, `SPRING_PROFILES_ACTIVE=production`, private `DB_URL=jdbc:postgresql://<private-postgres>:5432/<database>?sslmode=require`, `DB_USER=uti_mlb_sync` and its own secret `DB_PASSWORD`. One replica, restart policy Never, no domain, no HTTP health check and the default entrypoint. Start without cron in `MLB_SYNC_MODE=--dry-run`. |
+| `mlb-statistics-sync` | Backend repository root, runtime secret `FANTRAX_API_KEY`, `RAILWAY_DOCKERFILE_PATH=Dockerfile.mlb-sync`, `MLB_SYNC_EXPORTER_REF=ea991a6590cccac9dc327ba01034d8eab799318c`, `SPRING_PROFILES_ACTIVE=production`, private `DB_URL=jdbc:postgresql://<private-postgres>:5432/<database>?sslmode=require`, `DB_USER=uti_mlb_sync` and its own secret `DB_PASSWORD`. One replica, 1 GiB memory, restart policy Never, no domain, no HTTP health check and the default entrypoint. Start without cron in `MLB_SYNC_MODE=--dry-run`. |
 
 Set PUBLIC_PLAYER_STATS_ENABLED, PUBLIC_CATEGORY_LEADERS_ENABLED and PUBLIC_FANTASY_PERIOD_LEADERS_ENABLED to true. Retain the API health check /actuator/health with 300 seconds timeout. Wait for Flyway and Hibernate validation. Run these checks before creating the worker or resuming writers.
 
@@ -344,7 +371,7 @@ SELECT started_at,finished_at,status,snapshot_id,team_count,entry_count,unresolv
 FROM roster_sync_run ORDER BY started_at DESC LIMIT 5;
 SELECT rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname='uti_mlb_sync';
 SELECT has_table_privilege('uti_mlb_sync','roster_entry','INSERT,UPDATE,DELETE');
-SELECT id,season,started_at,finished_at,status,detail->'weeks',detail->'seasonTotals',detail->>'seasonCheck'
+SELECT id,season,started_at,finished_at,status,detail->'weeks',detail->'seasonTotals',detail->>'seasonCheck',detail->'weeksMetrics'->>'scheduleSource' AS schedule_source
 FROM mlb_sync_run ORDER BY started_at DESC LIMIT 10;
 SELECT season,count(*),max(checked_at) FROM mlb_game_sync_state GROUP BY season;
 SELECT season,id,observed_at,content_hash FROM mlb_period_revision ORDER BY imported_at DESC LIMIT 5;
@@ -364,11 +391,11 @@ MLB_SYNC_MODE=--apply /bin/sh /app/run-mlb-sync.sh
 MLB_SYNC_MODE=--apply /bin/sh /app/run-mlb-sync.sh
 ```
 
-For Railway use the default entrypoint and set MLB_SYNC_MODE per step. Count any launch triggered by a settings deployment. Wait for exit before continuing. Require a structured dry-run receipt, exit 0 and unchanged fingerprints. Compare baseline.sql immediately before and after dry run with only flyway_schema_history excluded so both V6 tables are covered. Avoid concurrent Fantrax runs. Compare proposed changes with official samples. For apply require IMPORTED or UNCHANGED and a durable receipt. On identical data require UNCHANGED with stable content hashes and revision and observation IDs. Checkpoint timestamps and receipt counts may advance. Investigate newly discovered corrections before scheduling. A skipped run does not validate the rollout. For PARTIAL or FAILED, stop scheduling, inspect committed components and provider errors, resolve the cause, then retry once under supervision. Check API latency, roster integrity and memory during publication.
+For Railway use the default entrypoint and set MLB_SYNC_MODE per step. Count any launch triggered by a settings deployment. Wait for exit before continuing. Require a structured dry-run receipt, exit 0 and unchanged fingerprints. Inspect weeksMetrics.scheduleSource=FANTRAX, both component results, period count and exporterRef. A rate-limited HTTP 200 can yield STORED with exit 0. Stop there and retry after the provider window clears. Do not schedule on that evidence. Compare baseline.sql immediately before and after dry run with only flyway_schema_history excluded so both V6 tables are covered. Avoid concurrent Fantrax runs. Compare proposed changes with official samples. For apply require IMPORTED or UNCHANGED and a durable receipt. On identical data require UNCHANGED with stable content hashes and revision and observation IDs. Checkpoint timestamps and receipt counts may advance. Investigate newly discovered corrections before scheduling. A skipped run does not validate the rollout. For PARTIAL or FAILED, stop scheduling, inspect committed components and provider errors, resolve the cause, then retry once under supervision. Check API latency, roster integrity and memory during publication.
 
 #### 5. Schedule only after acceptance
 
-Keep MLB_SYNC_MODE=--apply, set MLB_SYNC_TRIGGER=cron and remove the manual season, force and limit overrides. Keep default 585-game reconciliation, two-day lookback and 24-hour season refresh. Use one UTC schedule at a time.
+After confirming a durable successful apply and an idempotent replay, keep MLB_SYNC_MODE=--apply, set MLB_SYNC_TRIGGER=cron and remove the manual season, force and limit overrides. Keep default 585-game reconciliation, two-day lookback and 24-hour season refresh. Use one UTC schedule at a time.
 
 | Window | MLB_SYNC_CADENCE | Railway cron |
 | --- | --- | --- |
@@ -379,7 +406,7 @@ Switch before Opening Day. Verify the next scheduled exit, receipt and season. R
 
 #### 6. Rollback
 
-On migration, health or fingerprint failure, keep writers paused and inspect Flyway history. Do not repair checksums or drop tables. Pause the MLB cron and prevent new launches, then drain any active run. Revert the API to the recorded last healthy deployment (December baseline f5028380-07f2-4083-b9d7-ce82491d5de7) with its original variables. Keep successful additive V6 in place. Repeat health, published-route, fingerprint and Fantrax checks before resuming unaffected jobs. For a worker-only failure leave the healthy API serving finalized data. Restore into a separate database only after recovery approval and reconcile subsequent writes before any cutover.
+On migration, health or fingerprint failure, keep writers paused and inspect Flyway history. Do not repair checksums or drop tables. Pause the MLB cron and prevent new launches, then drain any active run. Revert the API to the recorded last healthy deployment (December baseline f5028380-07f2-4083-b9d7-ce82491d5de7) with its original variables. Keep successful additive V6 in place. Repeat health, published-route, fingerprint and Fantrax checks before resuming unaffected jobs. For a worker-only failure leave the healthy API serving finalized data. Keep the authenticated V5 roster image in place. Do not revert its exporter to the unauthenticated pin. If roster compatibility fails, suspend that cron, record its receipt and investigate without rerunning blindly. Restore into a separate database only after recovery approval and reconcile subsequent writes before any cutover.
 
 ### Offseason and regular-season release gates
 
