@@ -1,6 +1,10 @@
 # UTI Fantasy Baseball backend implementation roadmap
 
-## Phase 6F - Database-powered Trade Analyzer (planning only)
+## Phase 6F - Trade Analyzer local preview
+
+6F.1 and 6F.2 use one validated V5 snapshot across ten teams. The local Angular tradeRoster flag enables UUID selection and the simplified builder. Static and production configurations keep the preview off. A failed or inconsistent load uses a dated whole-roster fallback. No migration, historical endpoint, provider call or production change.
+
+The December 16 restore confirmed 397 assets, 335 dynasty ratings and 346 Performance scores. The preview grades full market packages A+ through F, suppresses incomplete verdicts and isolates explicitly confirmed drop costs in detailed analysis. The 30-scenario study and ranking review are in frontend docs/phase-6f. Individual pricing stays unchanged and the nonlinear proposal remains offline. Keep 6F.3 pending and 6E.5 independently pinned at 2d4d0c81b97b444fd6c2ecd646ba0104ddec5d1c.
 
 See the [Phase 6F plan](PHASE-6F-PLAN.md). Use V5 roster snapshots, role-specific fantasy assets and stored MLB observations. Propose a bounded read-only history GET for two teams with snapshot validation, batched season totals and revision-aware caching. Keep hypothetical swaps and arithmetic local. No new schema or provider access is needed for the first release. Compare 2023-2026 across the 12 published categories using pooled denominators. Keep historical results separate from future projections, dynasty estimates and optional Spring AI commentary.
 

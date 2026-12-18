@@ -2,7 +2,15 @@
 
 ## Decision and scope
 
-Planning only. Extend the existing Angular analyzer with **Roster history** beside its two existing valuation modes. Answer ?How did the players on these two hypothetical rosters perform in a selected MLB season?? separately from ?What does the dynasty model estimate each package is worth?? Neither answer guarantees future production. Keep trade choices local, reversible and hypothetical. There is no transaction, lineup submission, owner recommendation or trade acceptance endpoint.
+### 6F.1 and 6F.2 local checkpoint · December 17, 2026
+
+The frontend docs/phase-6f/trade-study.md records the approved grading and roster rules. The local preview preserves individual Dynasty and Performance scores and grades the absolute market difference divided by the larger full package. Through 5% both get A−. Above 50% the larger and smaller returns receive A+ and F. Empty, incomplete or both-zero totals have no definitive grade. The Trout example yields +117.12 to BTA and −117.12 to Dixon. Only distinct explicitly designated required drops affect owner impact, separately from market grades. Picks use no current slots. All 30 scenarios were checked. External ranks and nonlinear prices remain outside the app.
+
+The isolated December 16 V5 restore has 397 role-specific assets across ten teams and 396 players. 328 direct links, 55 reviewed, one rank-only and 13 unlinked profiles. Preserve missing scores. 335 dynasty and 346 Performance ratings, 12 missing both. Ohtani H/P remain independent. Hitter/pitcher season coverage for 2023 through 2026 is 132/103, 146/117, 172/140 and 197/152. 39 have no matching season. The preview uses bundled historical scores only. Static and production preview controls remain disabled.
+
+### Future work pending approval
+
+6F.3 remains on hold. Use Category Leaders and Fantasy Week scoring including SV+H = saves + holds − blown saves.  Extend the existing Angular analyzer with **Roster history** beside its two existing valuation modes. Answer “How did the players on these two hypothetical rosters perform in a selected MLB season?” separately from “What does the dynasty model estimate each package is worth?” Neither answer guarantees future production. Keep trade choices local, reversible and hypothetical. There is no transaction, lineup submission, owner recommendation or trade acceptance endpoint.
 
 Use the V5 public roster and MLB statistics foundation. V6 synchronization, live flags, Spring AI and new tables are unnecessary for the first release. Keep Phase 6E.5 on hold under its own [runbook](PHASE-6E-PLAN.md), with backend runtime pinned to `2d4d0c81b97b444fd6c2ecd646ba0104ddec5d1c`. Use separate future feature commits and default-off controls. No changes to existing jobs, exporter pins, database grants or deployment settings are proposed for this planning checkpoint.
 
@@ -16,15 +24,15 @@ Paths in this section refer to the sibling frontend checkout. Preserve the curre
 | `src/domain/trades/trade-rosters.mjs` | Resets the pool to Free Agent, reconciles normalized names and aliases with the static roster, and adds unresolved players as unrated. The current key uses a local ID or normalized name. Duplicate names, club changes and two roles can make those joins ambiguous. Retain this behavior only for the dated legacy view. |
 | `scripts/fantrax/fantrax-player-scores.mjs` | Applies imported 2026 actual Fantrax scores, ranks and stats by name, optional role suffix and club tiebreaker. Unmatched scores are null. The Performance view uses the exported score directly. Do not apply league adjustments twice or relabel this as an MLB projection. |
 | `scripts/player-values/dynasty-outlook.mjs` | Dynasty defaults to an expert-rank anchor of 100 / sqrt(1 + (rank - 1) / 25). Actual scores contribute up to 30% using 60/30/10 recency and workload reliability capped at 500 AB, 150 starter IP or 60 other pitcher IP. Missing rank means no baseline. Keep confidence, source dates and sample breakdown visible. |
-| `trade-analyzer-state.ts`, `trade-analyzer-model.ts`, `trade-analyzer-side.*` | Two team selectors, filtered search, add/remove/clear, selected roster table, team-change pruning, score toggle, package tiers, fit grades, category edges, risk, age and prospect notes already work. Team names, needs and pick multipliers are configured locally. Picks cover 2027 and 2028 rounds 1?5, with starting estimates 45/28/18/10/6. They are hypothetical. |
+| `trade-analyzer-state.ts`, `trade-analyzer-model.ts`, `trade-analyzer-side.*` | Two team selectors, filtered search, add/remove/clear, selected roster table, team-change pruning, score toggle, package tiers, fit grades, category edges, risk, age and prospect notes already work. Team names, needs and pick multipliers are configured locally. Picks cover 2027 and 2028 rounds 1–5, with starting estimates 45/28/18/10/6. They are hypothetical. |
 | `src/domain/trades/trade-package-values.mjs` and `baseball-tiers.mjs` | Multi-player and unequal packages already work. Optional slot adjustment deducts the median of the ten best available rated free agents (or fewer if necessary) per extra player from the larger outgoing package, floored at zero. Picks consume no slots. Relative value gaps use 5%, 12% and 22% thresholds. Empty or unrated packages suppress a definitive verdict. |
 
 Current category edges sum modeled category scores of the received packages and show the six largest absolute differences. Fit grades use configured team needs. Neither calculates the resulting roster's weighted rates. Keep those insights clearly labeled as estimates. The legacy model includes hitter SO and pitching W, L and QS, and its NS definition differs from the published leaders. Do not silently change the historical meaning of existing grades or exported scores.
 
 ## Proposed user flow and identity
 
-1. Load the configured roster season (currently 2027) and show the roster observation date. Default history to the latest available completed season in 2023?2026. Keep the year selector independent of roster season and weekly standings configuration.
-2. Select two distinct season teams. Preserve the current two-column ?sends? builder and show the opposite side as ?receives?. Search locally by normalized display name, alias, MLB club, position and role, or exact asset UUID. Display role, owner, roster status and an unambiguous identifier for collisions. Filter to the sending roster. Use the selected roster table as an alternate add path.
+1. Load the configured roster season (currently 2027) and show the roster observation date. Default history to the latest available completed season in 2023–2026. Keep the year selector independent of roster season and weekly standings configuration.
+2. Select two distinct season teams. Preserve the current two-column “sends” builder and show the opposite side as “receives”. Search locally by normalized display name, alias, MLB club, position and role, or exact asset UUID. Display role, owner, roster status and an unambiguous identifier for collisions. Filter to the sending roster. Use the selected roster table as an alternate add path.
 3. Store ordered selections as typed references. A player key is `asset:<assetId>`. A hypothetical pick key includes original season-team UUID, year and round. Keep the current owner separate if actual pick ownership later becomes available. Never invent a database UUID, project picks into statistics or claim an owner controls a pick without evidence.
 4. Reject same teams, duplicate keys across either side, wrong owners, missing assets and stale snapshot IDs. Changing a team prunes invalid assets with a visible explanation. Preserve valid selections across season and mode changes. An empty side is a draft preview. Require both packages for a verdict. Picks-only deals have no baseball-stat impact. Keep a missing model score distinct from zero.
 5. Compute A after as (A before minus A sends) union B sends, with the inverse for B. Use asset sets, never subtract ratios. Support arbitrary subsets of each bounded roster. Show actual headcount and slot difference on both sides. A two-for-one creates an extra slot on one team and an extra player on the other. Do not silently cut, fill or enforce unverified lineup rules. A future explicit cut/add scenario must identify the actual asset.
@@ -74,8 +82,8 @@ Use the published UTI leader definitions as the proposed 12-category contract. V
 | BB | Hitter | Walks drawn |
 | K | Pitcher | Strikeouts recorded |
 | SV+H | Pitcher | Saves plus holds minus blown saves, following the current leaderboard SQL. Show the full formula. The legacy NS heuristic omits holds. |
-| ERA | Pitcher | 27 ? earned runs / outs |
-| WHIP | Pitcher | 3 ? (hits allowed + walks allowed) / outs |
+| ERA | Pitcher | 27 × earned runs / outs |
+| WHIP | Pitcher | 3 × (hits allowed + walks allowed) / outs |
 | BAA | Pitcher | Hits allowed / opponent at-bats |
 
 - Display before, after and signed after-minus-before for each team. Use the raw sign for the numeric delta and explicit better/worse text using category direction. Compare unrounded values. Use integer counts, two decimals for ERA and three for AVG, WHIP and BAA. Show a small-change indicator when display rounding hides a real difference. Baseball 5.2 IP equals 17 outs, never 5.2 decimal innings.
